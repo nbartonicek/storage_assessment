@@ -192,7 +192,7 @@
     <ul class="lead fields">
       <li><b>Status</b>: <i>Active</i>, or why it is inactive: <i>not published</i>, <i>published</i>, <i>fully reproducible</i> (raw data held elsewhere, code kept), <i>patent pending</i>, or <i>remove</i> (amber files become green).</li>
       <li><b>Paper/patent in</b>: for <i>published</i> and <i>patent pending</i>, the year of the paper or the patent application; the retention period starts then. Without a year the last change is used.</li>
-      <li><b>Data</b>: <i>Research</i> (patient samples included: the rules apply as usual), <i>Clinical trial</i> (kept for the longer retention period) or <i>Clinical diagnostics</i> (always kept).</li>
+      <li><b>Data sensitivity</b>: <i>Research</i> (patient samples included: the rules apply as usual), <i>Clinical trial</i> (kept for the longer retention period) or <i>Clinical diagnostics</i> (always kept).</li>
       <li><b>Note</b> if useful, then tick <b>Done</b>, which keeps track of your progress and tells the data custodian which projects you checked.</li>
     </ul>
     <p class="lead">If a project is really several projects, press <b>▸</b> next to its name to open its subfolders (two levels) and set them one by one: a subfolder follows its project until you change it, and its setting then covers everything below it. Every colour on the page follows your choices. Untick <i>Show</i> (or press <i>only this</i>) to focus steps 3 and 4 on some projects; all are shown by default.</p>
@@ -594,7 +594,7 @@ const PROJ_COLS = [
   ["show", "Show", 0, "Show this project in steps 3 and 4"], ["done", "Done", 0, "Tick when you have set this project's policy"],
   ["name", "Project", 0, "▸ opens the project's subfolders, so you can set them one by one"], ["real", "Real size", 1], ["go", "Could go", 1, "Green + amber: what the rules suggest could go"],
   ["alloc", "On disk", 1], ["arch", "Archived", 1], ["last", "Last change", 0], ["status", "Status", 0],
-  ["pub", "Paper/patent in", 0, "Year of the paper or the patent application: the retention period starts then"], ["sens", "Data", 0, "Research, clinical trial or clinical diagnostics data"],
+  ["pub", "Paper/patent in", 0, "Year of the paper or the patent application: the retention period starts then"], ["sens", "Data sensitivity", 0, "Research, clinical trial or clinical diagnostics data"],
   ["colours", "Colours", 0, "Sorts by the share that could go (green + amber)"],
   ["note", "Note", 0], ["why", "Suggested because", 0]];
 // First click on a column: text and dates ascending, numbers and ticks descending

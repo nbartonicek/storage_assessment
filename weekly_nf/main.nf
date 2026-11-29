@@ -1,0 +1,419 @@
+#!/usr/bin/env nextflow
+// Weekly storage scan: scans every volume in the targets list, builds the run's tables, places the data
+// in Labs/Teams, and writes the weekly tally and the trend report (scratch / primary / Mediaflux / tape,
+// per volume and per Lab/Team, across weeks).
+//
+// Started by run_weekly.sbatch (one command a week); see README.md. Parameters (nextflow.config):
+//   --run       run name, YYMMDD (or YYMMDD_name for a test); all results of the run sit under it
+//   --storage   the storage project folder (data/, reports/)
+//   --targets   targets list: label, folder, depth, exclude, method (data/lists/weekly_targets.tsv)
+//   --people    AD snapshot: owner -> person, department (data/people/<RUN>/people.tsv)
+//
+// Results go where the full scan put them, so every existing page and tool keeps working:
+//   data/scans/<RUN>/<target>/...        scans, one per folder, with status.tsv
+//   reports/<RUN>/tables/                run tables (aggregate, by_target, by_lab_area, ...)
+//   reports/<RUN>/weekly/                weekly tally (per volume, per Lab/Team)
+//   reports/weekly/storage_weekly_<RUN>.html   trend report across all weekly runs
+//   data/by_owner/<RUN>/, data/by_lab/<RUN>/   the scans split by file owner and by Lab/Team
+//   reports/<RUN>/owner_pages/<owner>/, lab_pages/<lab>/   each person's and Lab/Team's pages (v2 builder),
+//                                        and owner_pages/index.html, the index of all pages
+//
+// Never recalls anything: scans read folder listings and file details only (find -printf, or sudo ls
+// and sudo stat, which the sudo rule allows without a password); later steps read only the scans.
+
+// ---------- Scanning ----------
+
+// List one target into data/scans/<RUN>/<target>/ and write one line per folder to scan (units.tsv).
+// The folder lists are fixed once made, so a resumed run scans the same folders.
+process LIST_TARGET {
+    tag "${label}"
+
+    input:
+    tuple val(label), val(folder), val(depth), val(exclude), val(method)
+
+    output:
+    path 'units.tsv', emit: units
+    tuple val(label), val(folder), val(method), emit: other
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/list_target.sh' '${params.run}' '${label}' '${folder}' '${depth}' '${exclude}' '${method}'
+    """
+
+    stub:
+    """
+    printf '%s\\t.\\tstub_a\\tdata/scans/${params.run}/${label}\\t${folder}/stub_a\\t0\\n%s\\t.\\tstub_b\\tdata/scans/${params.run}/${label}\\t${folder}/stub_b\\t0\\n' '${label}' '${label}' > units.tsv
+    """
+}
+
+// Scan one folder (person, project, team) with find, or with sudo ls when it is locked to you. At most
+// params.throttle run at once, as in the full scan, to keep the load on the file system down.
+process SCAN_UNIT {
+    tag "${label}/${group}/${unit}"
+    maxForks params.throttle
+
+    input:
+    tuple val(label), val(group), val(unit), val(grel), val(folder), val(sudo)
+
+    output:
+    val label
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/scan_unit.sh' '${grel}' '${unit}' '${folder}' '${sudo}'
+    """
+
+    stub:
+    """
+    echo "stub: would scan ${folder} (sudo ${sudo}) into ${grel}/people/${unit}"
+    """
+}
+
+// Files lying directly in a target (or its group folders) and folders with odd names, which the
+// per-folder scans don't cover, so nothing is left out silently
+process SCAN_OTHER {
+    tag "${label}"
+    maxForks 1
+
+    input:
+    tuple val(label), val(folder), val(method)
+
+    output:
+    val label
+
+    script:
+    def sudo = method == 'sudo' ? 1 : 0
+    """
+    export STORAGE='${params.storage}'
+    T='${params.storage}/data/scans/${params.run}/${label}'
+    SCAN_SUDO=${sudo} bash '${projectDir}/bin/01c_scan_other.sh' "\$T/_other" '${folder}' "\$T/groups.list" "\$T/other.list0"
+    """
+
+    stub:
+    """
+    echo "stub: would scan loose files and odd-named folders of ${folder}"
+    """
+}
+
+// A whole target whose top folder is locked to you (method sudo_whole): one sudo ls pass, split into the
+// usual per-folder layout. A target already scanned in this run is skipped.
+process SCAN_WHOLE {
+    tag "${label}"
+    maxForks params.whole_forks
+
+    input:
+    tuple val(label), val(folder)
+
+    output:
+    val label
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    T='${params.storage}/data/scans/${params.run}/${label}'
+    if [[ -f "\$T/target.txt" ]]; then echo "${label}: already scanned in run ${params.run}, skipping"; exit 0; fi
+    RUN='${params.run}' TARGETS_FILE='${params.targets}' bash '${projectDir}/bin/02a_scan_sudo_ls.sh' '${label}'
+    """
+
+    stub:
+    """
+    echo "stub: would scan all of ${folder} with sudo ls"
+    """
+}
+
+// ---------- After the scans ----------
+
+// Recall check: re-stats a sample of the files that were archived at scan time, to show the scan brought
+// nothing back from tape (stat only, with sudo for locked folders). The result is shown in the report.
+process RECALL_CHECK {
+    tag "${params.run}"
+
+    input:
+    val scanned
+
+    output:
+    val 'recall_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    N_SAMPLE=${params.recall_sample} RECALL_SUDO=1 bash '${projectDir}/bin/03_recall_check.sh' '${params.storage}/data/scans/${params.run}'
+    """
+
+    stub:
+    """
+    echo "stub: would re-stat ${params.recall_sample} archived files per scan"
+    """
+}
+
+// Tables for the run: every scan aggregated once (each share counted once), job status, summaries
+process ANALYSE {
+    tag "${params.run}"
+
+    input:
+    val scanned
+
+    output:
+    val 'tables_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/04_analyse.sh' '${params.run}' ${task.cpus}
+    """
+
+    stub:
+    """
+    echo "stub: would build reports/${params.run}/tables"
+    """
+}
+
+// Lab/Team of every file owner, from the AD snapshot and the lab tables in data/lists; records which
+// snapshot was used, for the report
+process LABS {
+    tag "${params.run}"
+
+    input:
+    val tables
+
+    output:
+    val 'labs_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    python3 '${projectDir}/bin/collate_storage_by_lab.py' '${params.run}' --people '${params.people}'
+    mkdir -p '${params.storage}/reports/${params.run}/weekly'
+    echo '${params.people}' > '${params.storage}/reports/${params.run}/weekly/ad_snapshot.txt'
+    """
+
+    stub:
+    """
+    echo "stub: would place owners in Labs/Teams with ${params.people}"
+    """
+}
+
+// Weekly tally: scratch / primary / Mediaflux and only-on-tape, per volume and per Lab/Team
+process TALLY {
+    tag "${params.run}"
+
+    input:
+    val labs
+
+    output:
+    val 'tally_done'
+
+    script:
+    """
+    Rscript '${projectDir}/bin/weekly_tally.R' '${params.storage}' '${params.run}'
+    """
+
+    stub:
+    """
+    echo "stub: would write reports/${params.run}/weekly/tally_*.tsv"
+    """
+}
+
+// Trend report across every weekly run up to this one (test runs only when this run is a test).
+// Rendered in the task folder, so nothing is written next to the pipeline's files.
+process TRENDS {
+    tag "${params.run}"
+
+    input:
+    val tally
+    val recall
+
+    output:
+    val 'report_done'
+
+    script:
+    def tests = params.run ==~ /.*_.*/ ? 'TRUE' : 'FALSE'
+    """
+    cp '${projectDir}/assets/weekly_trends.Rmd' .
+    mkdir -p '${params.storage}/reports/weekly'
+    Rscript -e 'rmarkdown::render("weekly_trends.Rmd", output_dir = "${params.storage}/reports/weekly",
+      output_file = "storage_weekly_${params.run}.html", intermediates_dir = getwd(), knit_root_dir = getwd(),
+      params = list(storage = "${params.storage}", latest = "${params.run}", include_tests = ${tests}))'
+    """
+
+    stub:
+    """
+    echo "stub: would write reports/weekly/storage_weekly_${params.run}.html"
+    """
+}
+
+// ---------- Owner and Lab/Team pages (the owner_pages_v2 builder) ----------
+
+// Every scan line of the run, split into one file per owner (same columns as a scan); a share mounted
+// twice is read once. Needs only the scans, so it runs beside the tables.
+process SPLIT_OWNERS {
+    tag "${params.run}"
+
+    input:
+    val scanned
+
+    output:
+    val 'owners_split'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/split_by_owner.sh' '${params.run}' ${task.cpus}
+    """
+
+    stub:
+    """
+    echo "stub: would split data/scans/${params.run} by owner into data/by_owner/${params.run}"
+    """
+}
+
+// The same files split by Lab/Team: a file counts to its owner's Lab/Team, except that Core
+// Bioinformatics files count to the Lab/Team whose folder holds them (the lab step's folder view)
+process SPLIT_LABS {
+    tag "${params.run}"
+
+    input:
+    val owners_split
+    val labs
+
+    output:
+    val 'labs_split'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/split_by_lab.sh' '${params.run}' ${task.cpus}
+    """
+
+    stub:
+    """
+    echo "stub: would split the run by Lab/Team into data/by_lab/${params.run}"
+    """
+}
+
+// The pages to build, owner or Lab/Team, each with its memory (v2's plan); copies the pipeline's
+// builders into reports/<RUN>/_build once, so every page of the run uses the same code
+process PLAN_PAGES {
+    tag "${kind}"
+
+    input:
+    val kind
+
+    output:
+    path 'plan.tsv'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/plan_pages.sh' '${kind}' '${params.run}' '${projectDir}/builders' ${params.page_max_gb}
+    if grep -q \$'\\r' plan.tsv; then echo "ERROR: plan.tsv holds a carriage return" >&2; exit 1; fi
+    """
+
+    stub:
+    """
+    printf '${kind}\\t1\\t16\\tstub_${kind}_a\\t1000\\n${kind}\\t2\\t128\\tstub_${kind}_b\\t9000000\\n' > plan.tsv
+    """
+}
+
+// One person's or Lab/Team's pages: Total and one tab per volume, overview and cart (v2: one R run).
+// Memory as planned; one that runs out gets one more try with twice the memory, then is left
+// (build_error.txt in its folder) and the rest carry on. Big ones go to the long partition.
+process BUILD_PAGE {
+    tag "${kind} ${name}"
+    maxForks params.page_forks
+    memory { "${mem * task.attempt} GB" }
+    queue { mem * task.attempt > 64 ? 'rhel_long' : 'rhel_short' }
+    time { mem * task.attempt > 64 ? '3d' : '8h' }
+    errorStrategy { task.attempt < 2 ? 'retry' : 'ignore' }
+    maxRetries 1
+
+    input:
+    tuple val(kind), val(index), val(mem), val(name), val(files)
+
+    output:
+    val name
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    RUN='${params.run}' TASK=${index} KIND=${kind} PEOPLE='${params.people}' REBUILD=1 bash '${projectDir}/bin/02a_build_owner.sh'
+    """
+
+    stub:
+    """
+    echo "stub: would build the ${kind} pages of ${name} (${files} files, ${mem} GB)"
+    """
+}
+
+// The index of all pages (Labs/Teams with their people and links). The lab step runs again first, now
+// that the pages exist, so the index shows each person's green / amber / red.
+process PAGES_INDEX {
+    tag "${params.run}"
+
+    input:
+    val pages
+
+    output:
+    val 'index_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    python3 '${projectDir}/bin/collate_storage_by_lab.py' '${params.run}' --people '${params.people}'
+    cp '${projectDir}/assets/pages_index.Rmd' .
+    Rscript -e 'rmarkdown::render("pages_index.Rmd", output_file = "index.html", output_dir = "${params.storage}/reports/${params.run}/owner_pages",
+      intermediates_dir = getwd(), knit_root_dir = getwd(), params = list(run = "${params.run}", storage = "${params.storage}"))'
+    """
+
+    stub:
+    """
+    echo "stub: would write reports/${params.run}/owner_pages/index.html"
+    """
+}
+
+// ---------- The workflow ----------
+
+workflow {
+    // Every parameter the run needs, checked before anything starts (no defaults guessed here:
+    // run_weekly.sbatch fills them in and says which files it used)
+    if (!params.run || !(params.run ==~ /[0-9]{6}(_[A-Za-z0-9]+)?/)) error "Give --run YYMMDD (or YYMMDD_name for a test)"
+    ['storage', 'targets', 'people'].each { k ->
+        if (!params[k]) error "Give --${k}"
+        if (!file(params[k]).exists()) error "--${k} not found: ${params[k]}"
+    }
+
+    // Targets list: label, folder, depth, exclude (may be empty), method; comments and the header skipped
+    targets = channel.fromPath(params.targets)
+        .splitCsv(sep: '\t')
+        .filter { row -> row[0] && !row[0].startsWith('#') && row[0] != 'label' }
+        .map { row ->
+            if (row.size() < 5 || !(row[4] in ['find', 'sudo', 'sudo_whole'])) error "Bad line in ${params.targets}: ${row.join(' | ')} (needs label, folder, depth, exclude, method find/sudo/sudo_whole)"
+            tuple(row[0], row[1], row[2], row[3] ?: '-', row[4])
+        }
+
+    // Targets you can list are scanned folder by folder; locked ones in one sudo ls pass
+    listed = LIST_TARGET(targets.filter { t -> t[4] != 'sudo_whole' })
+    units = listed.units.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1], r[2], r[3], r[4], r[5]) }
+    unit_done = SCAN_UNIT(units)
+    other_done = SCAN_OTHER(listed.other)
+    whole_done = SCAN_WHOLE(targets.filter { t -> t[4] == 'sudo_whole' }.map { t -> tuple(t[0], t[1]) })
+
+    // Everything after the scans waits for all of them
+    scanned = unit_done.mix(other_done, whole_done).collect().map { x -> x.size() }
+    recall = RECALL_CHECK(scanned)
+    tables = ANALYSE(scanned)
+    labs = LABS(tables)
+    tally = TALLY(labs)
+    TRENDS(tally, recall)
+
+    // Pages: split by owner (beside the tables), then by Lab/Team (needs the lab step); plan each kind
+    // once its split is ready; build every page; then the index once all pages are done
+    owners_split = SPLIT_OWNERS(scanned)
+    labs_split = SPLIT_LABS(owners_split, labs)
+    plans = PLAN_PAGES(owners_split.map { x -> 'owner' }.mix(labs_split.map { x -> 'lab' }))
+    pages = plans.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1] as int, r[2] as int, r[3], r[4]) }
+    built = BUILD_PAGE(pages)
+    PAGES_INDEX(built.collect().ifEmpty([]).map { x -> x.size() })
+}

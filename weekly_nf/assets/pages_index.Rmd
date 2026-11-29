@@ -1,0 +1,134 @@
+---
+title: "Storage pages: Labs/Teams and people"
+subtitle: "Full scan `r params$run`"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+params:
+  run: "261118"
+  storage: ""
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    theme: flatly
+---
+
+```{r setup, include = FALSE}
+# Packages, chunk defaults and numbered legend helpers (html_document does not number)
+suppressPackageStartupMessages({ library(dplyr); library(readr); library(knitr); library(DT); library(htmltools) })
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+.tab <- 0
+# (bold label as HTML, since these captions go into HTML tables)
+tabcap <- function(x) { .tab <<- .tab + 1; paste0("<b>Table ", .tab, ".</b> ", x) }
+TIB <- 1024^4
+```
+
+```{r load}
+# Read the collation tables and the page lists. Only these small tables are read; nothing is recalled.
+# Storage project folder: given, or two levels up from this .Rmd (scripts/lab_pages_v1)
+ST <- if (nzchar(params$storage)) params$storage else
+  normalizePath(file.path(dirname(knitr::current_input(dir = TRUE)), "..", ".."))
+R  <- file.path(ST, "reports", params$run)
+O  <- file.path(R, "people_by_lab", "tables")
+rd <- function(f) if (file.exists(f)) read_tsv(f, comment = "#", col_types = cols(.default = "c"), na = "") else NULL
+
+# Same labels as the collation for data without a Lab/Team
+UNASSIGNED_SVC <- "Unassigned (service accounts)"
+ORPHANED <- "Orphaned (no group leader)"
+totals <- rd(file.path(O, "people_totals.tsv")) %>%
+  mutate(bytes = as.numeric(bytes),
+         lab = ifelse(!is.na(lab_team) & lab_team != "", lab_team,
+                      ifelse(lab_source %in% "service_account", UNASSIGNED_SVC, ORPHANED)))
+
+# Each owner's page folder. The pages name owners known only by a number by that number;
+# the collation calls them "Unknown (ID n)"
+pages <- rd(file.path(R, "owner_pages", "owners.tsv")) %>%
+  mutate(key = ifelse(grepl("^[0-9]+$", owner) & !owner %in% totals$owner, paste0("Unknown (ID ", owner, ")"), owner),
+         built = file.exists(file.path(R, "owner_pages", dir, "index.html"))) %>%
+  select(key, dir, built)
+
+# Green / amber / red per owner (their total), from the collation
+rc <- rd(file.path(O, "rule_colours.tsv"))
+rc <- if (is.null(rc)) tibble(owner = character(), green = numeric(), amber = numeric(), red = numeric()) else
+  rc %>% filter(volume == "(total)") %>% transmute(owner, green = as.numeric(green), amber = as.numeric(amber), red = as.numeric(red))
+
+# Lab/Team pages (folder view), if built
+labp <- rd(file.path(R, "lab_pages", "labs.tsv"))
+labp <- if (is.null(labp)) tibble(lab = character(), dir = character(), lab_bytes = numeric(), lab_built = logical()) else
+  labp %>% transmute(lab, dir, lab_bytes = as.numeric(bytes),
+                     lab_built = file.exists(file.path(R, "lab_pages", dir, "index.html")))
+
+# One row per person: name, account, state, Lab/Team, data, colours, page link
+state_lbl <- c(current = "Current", disabled = "Left", not_in_ad = "Left (not in AD)", not_in_people_tsv = "Not matched")
+pct <- function(x, t) ifelse(t > 0, round(100 * x / t), NA)
+ppl <- totals %>% left_join(pages, by = c("owner" = "key")) %>% left_join(rc, by = "owner") %>%
+  mutate(Name = ifelse(is.na(display_name) | display_name == "", owner, display_name),
+         Account = owner, State = unname(coalesce(state_lbl[ad_state], ad_state)),
+         TiB = round(bytes / TIB, 2), assessed = coalesce(green, 0) + coalesce(amber, 0) + coalesce(red, 0),
+         `Green %` = pct(green, assessed), `Amber %` = pct(amber, assessed), `Red %` = pct(red, assessed),
+         Pages = ifelse(!is.na(dir) & built, sprintf('<a href="%s/index.html">open</a>', dir), "not built"))
+```
+
+This page links every storage page of full scan **`r params$run`** (cleanup rules 0.7.0): one per
+**Lab/Team** (all its people's files together) and one per **person** (the files they own). Each page
+has a tab for all volumes together and one per volume, each with an overview (by time) and a cart.
+The Lab/Team of a person is the one from the people-by-lab report. A Lab/Team page also holds the
+Core Bioinformatics files in its folders, so it can be larger than the sum of its people.
+**Internal: this page names people.** Labs/Teams are listed alphabetically; people largest first.
+
+# Labs/Teams
+
+```{r labs}
+# One row per Lab/Team: its people's data and colours (owner view), and its own page (folder view)
+labs <- ppl %>% group_by(Lab = lab) %>%
+  summarise(People = n(), `People TiB` = round(sum(bytes) / TIB, 1),
+            g = sum(green, na.rm = TRUE), a = sum(amber, na.rm = TRUE), r = sum(red, na.rm = TRUE), .groups = "drop") %>%
+  left_join(labp, by = c("Lab" = "lab")) %>%
+  mutate(`Assessed %` = pct(g + a + r, `People TiB` * TIB), `Green %` = pct(g, g + a + r),
+         `Amber %` = pct(a, g + a + r), `Red %` = pct(r, g + a + r),
+         `Lab page TiB` = round(lab_bytes / TIB, 1),
+         `Lab page` = ifelse(!is.na(dir) & lab_built, sprintf('<a href="../lab_pages/%s/index.html">open</a>', dir), "not built"),
+         anchor = gsub("[^a-z0-9]+", "-", tolower(Lab)),
+         People = sprintf('<a href="#%s">%d</a>', anchor, People)) %>%
+  arrange(Lab %in% c(UNASSIGNED_SVC, ORPHANED), tolower(Lab))
+datatable(labs %>% select(Lab, `Lab page`, `Lab page TiB`, People, `People TiB`, `Assessed %`, `Green %`, `Amber %`, `Red %`),
+          rownames = FALSE, escape = FALSE, filter = "top", options = list(pageLength = 100),
+          caption = HTML(tabcap(paste0(
+  "Labs/Teams, alphabetically (the two groups without a Lab/Team last). One row per Lab/Team (n = ", nrow(labs), "). ",
+  "Lab page = its storage page, all its files together (people's files plus Core Bioinformatics files in its folders); ",
+  "Lab page TiB = data on that page. People = file owners assigned to it (click to jump to them); People TiB = their data. ",
+  "Assessed % = share of People TiB whose owners have pages; Green/Amber/Red % = shares of the assessed data, rules 0.7.0. ",
+  "Scan ", params$run, "; sources: reports/", params$run, "/people_by_lab/tables/people_totals.tsv, rule_colours.tsv, ",
+  "lab_pages/labs.tsv."))))
+```
+
+# Find a person
+
+```{r people}
+# Everyone with files, searchable by name, account or UID
+datatable(ppl %>% arrange(desc(TiB)) %>% select(Name, Account, `Lab/Team` = lab, State, TiB, `Green %`, `Amber %`, `Red %`, Pages),
+          rownames = FALSE, escape = FALSE, filter = "top", options = list(pageLength = 25),
+          caption = HTML(tabcap(paste0(
+  "Everyone who owns files in the scan, largest first (type in the boxes to search by name, account or UID). ",
+  "One row per file owner (n = ", nrow(ppl), "); Account = the username, or 'Unknown (ID n)' for accounts the cluster ",
+  "no longer knows (the page folder is then the number); State from AD; TiB = all their data; Green/Amber/Red % = ",
+  "shares of their data, rules 0.7.0; Pages = their storage pages. Scan ", params$run,
+  "; source: reports/", params$run, "/people_by_lab/tables/people_totals.tsv."))))
+```
+
+# People in each Lab/Team
+
+```{r per-lab, results = "asis"}
+# One small table per Lab/Team (alphabetically), each under its own heading so the contents
+# list on the left can jump to it
+for (L in labs$Lab) {
+  d <- ppl %>% filter(lab == L) %>% arrange(desc(TiB)) %>%
+    select(Name, Account, State, TiB, `Green %`, `Amber %`, `Red %`, Pages)
+  row <- labs %>% filter(Lab == L)
+  cat(sprintf('\n\n## %s {#%s}\n\n', L, row$anchor))
+  if (grepl("href", row$`Lab page`)) cat(sprintf('Lab/Team page: %s\n\n', row$`Lab page`))
+  print(kable(d, format = "html", escape = FALSE, caption = tabcap(paste0(
+    L, ": its people, largest first. One row per file owner assigned to it (n = ", nrow(d), "); columns as in Table 2. ",
+    "Scan ", params$run, "; source: reports/", params$run, "/people_by_lab/tables/people_totals.tsv."))))
+}
+```

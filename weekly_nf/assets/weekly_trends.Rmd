@@ -1,0 +1,142 @@
+---
+title: "Weekly storage: scratch, primary and tape"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+params:
+  storage: ""
+  latest: ""
+  include_tests: false
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    theme: flatly
+---
+
+```{r setup, include = FALSE}
+# Packages, chunk options, and numbered legends: html_document does not number figures and tables, so
+# figcap() and tabcap() count them in order of appearance
+suppressMessages({ library(data.table); library(ggplot2); library(knitr) })
+opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, fig.width = 9, fig.height = 4.8)
+.fig <- 0; .tab <- 0
+figcap <- function(x) { .fig <<- .fig + 1; paste0("**Figure ", .fig, ".** ", x) }
+tabcap <- function(x) { .tab <<- .tab + 1; paste0("**Table ", .tab, ".** ", x) }
+if (!nzchar(params$storage) || !dir.exists(params$storage)) stop("params$storage must be the storage project folder")
+```
+
+```{r read}
+# Every run's weekly tally (reports/<RUN>/weekly/, written by weekly_tally.R). Test runs (YYMMDD_name)
+# are left out unless include_tests is set. Runs after the one this report is for are left out too,
+# so an older report can be rebuilt as it was.
+dirs <- list.dirs(file.path(params$storage, "reports"), recursive = FALSE)
+runs <- basename(dirs)
+keep <- if (isTRUE(params$include_tests)) grepl("^[0-9]{6}(_[A-Za-z0-9]+)?$", runs) else grepl("^[0-9]{6}$", runs)
+runs <- sort(runs[keep & file.exists(file.path(dirs, "weekly", "tally_volume.tsv"))])
+if (nzchar(params$latest)) runs <- runs[runs <= params$latest]
+if (!length(runs)) stop("no run has a weekly tally yet (reports/<RUN>/weekly/tally_volume.tsv)")
+rd <- function(f) rbindlist(lapply(runs, function(r) fread(file.path(params$storage, "reports", r, "weekly", f), sep = "\t",
+                                                            colClasses = list(character = "run"))), fill = TRUE)
+vol <- rd("tally_volume.tsv"); lab <- rd("tally_lab.tsv")
+vol[, run_date := as.Date(run_date)]; lab[, run_date := as.Date(run_date)]
+latest <- tail(runs, 1); prev <- if (length(runs) > 1) runs[length(runs) - 1] else NA_character_
+# The AD snapshot each run used to place people in Labs/Teams (written by the pipeline's lab step)
+snap <- vapply(runs, function(r) { f <- file.path(params$storage, "reports", r, "weekly", "ad_snapshot.txt")
+                                  if (file.exists(f)) readLines(f, n = 1) else "not recorded" }, "")
+# Tier colours, the same in every figure; tape is drawn as a dashed line over the tiers
+tier_col <- c(scratch = "#4C78A8", primary = "#F58518", mediaflux = "#54A24B")
+fmt <- function(x, d = 1) formatC(x, format = "f", digits = d, big.mark = ",")
+chg <- function(x) ifelse(is.na(x), "", ifelse(x >= 0, paste0("+", fmt(x)), fmt(x)))
+# Recall check of the latest run (data/scans/<RUN>/recall_check/summary.tsv, one row per scan; exit 2 =
+# recalls found, 3 = inconclusive), and volumes scanned in the previous run but missing from this one
+rc_file <- file.path(params$storage, "data", "scans", latest, "recall_check", "summary.tsv")
+rc <- if (file.exists(rc_file)) fread(rc_file, sep = "\t") else NULL
+recall_txt <- if (is.null(rc)) "**Recall check: not found for this run.**" else
+  sprintf("Recall check: %s archived files re-checked in %d scans; **%d recalled**%s.", fmt(sum(rc$rechecked, na.rm = TRUE), 0), nrow(rc),
+          sum(rc$recalled, na.rm = TRUE), if (any(rc$exit == 3)) sprintf(", %d scan(s) inconclusive", sum(rc$exit == 3)) else "")
+gone <- if (is.na(prev)) character() else setdiff(vol[run == prev, target], vol[run == latest, target])
+```
+
+This report covers **`r length(runs)` run(s)**, from `r format(min(vol$run_date), "%d %b %Y")` to `r format(max(vol$run_date), "%d %b %Y")`; the latest is run **`r latest`**`r if (!is.na(prev)) paste0(", compared with run **", prev, "**") else " (the first, so there is no change to show yet)"`. Sizes are real (logical) file sizes in TiB (2^40 bytes). *On disk* is the space allocated now, what quotas count. *Only on tape* is the size of files held only in the archive (files of 64 KiB or more with under 10 % on disk): they look normal in a listing but barely use disk. Scans read folder listings and file details only, so nothing was recalled from tape.
+
+`r recall_txt``r if (length(gone)) paste0(" **Not in this run, although in run ", prev, ": ", paste(gone, collapse = ", "), "** (their scan failed or they were removed from the targets list; totals are lower by their size).") else ""`
+
+Internal report: Labs and Teams are named.
+
+# Totals by tier
+
+```{r tier-table}
+# Latest totals per tier, with the change since the previous run
+tt <- vol[, .(TiB = sum(TiB), on_disk_TiB = sum(on_disk_TiB), only_on_tape_TiB = sum(only_on_tape_TiB), files = sum(files)), by = .(run, run_date, tier)]
+cur <- tt[run == latest]; old <- tt[run == prev]
+t1 <- merge(cur, old[, .(tier, TiB_prev = TiB, tape_prev = only_on_tape_TiB)], by = "tier", all.x = TRUE)
+t1 <- rbind(t1, t1[, .(tier = "all", run = latest, run_date = run_date[1], TiB = sum(TiB), on_disk_TiB = sum(on_disk_TiB),
+                       only_on_tape_TiB = sum(only_on_tape_TiB), files = sum(files),
+                       TiB_prev = if (all(is.na(TiB_prev))) NA_real_ else sum(TiB_prev, na.rm = TRUE),
+                       tape_prev = if (all(is.na(tape_prev))) NA_real_ else sum(tape_prev, na.rm = TRUE))], fill = TRUE)
+kable(t1[, .(Tier = tier, `Real size (TiB)` = fmt(TiB), `On disk (TiB)` = fmt(on_disk_TiB), `Only on tape (TiB)` = fmt(only_on_tape_TiB),
+             `Change (TiB)` = chg(TiB - TiB_prev), `Tape change (TiB)` = chg(only_on_tape_TiB - tape_prev), Files = fmt(files, 0))],
+      caption = tabcap(sprintf("Storage held in run %s by tier. One row per tier: scratch = /scratch; Mediaflux = the Dawson Mediaflux area; primary = every other scanned volume (/researchers, /home, /team_folders, the lab and facility folders, /pipeline, /pathology...). Change = since run %s. Source: reports/<RUN>/weekly/tally_volume.tsv, from the run's tables (04_analyse).", latest, ifelse(is.na(prev), "- (first run)", prev))))
+```
+
+```{r tier-figure, fig.cap = figcap("Real size per tier over the weekly runs. One point per run (x = scan date) and tier (colour); the dashed line of the same colour is the part of that tier held only on tape. Sizes in TiB of real (logical) size. Volumes whose scan was incomplete in a run are shown in Table 2; a drop in one week can be a scan gap rather than a cleanup. Source: every run's tally_volume.tsv.")}
+# Tier totals and their tape share for every run, one line per tier
+ggplot(tt, aes(run_date, colour = tier)) +
+  geom_line(aes(y = TiB)) + geom_point(aes(y = TiB), size = 2) +
+  geom_line(aes(y = only_on_tape_TiB), linetype = "dashed") +
+  scale_colour_manual(values = tier_col) + expand_limits(y = 0) +
+  labs(x = "Scan date", y = "TiB (real size)", colour = "Tier") + theme_bw()
+```
+
+# By volume
+
+```{r volume-table}
+# Latest run per volume, with the change since the previous run and how complete its scan was
+v1 <- merge(vol[run == latest], vol[run == prev, .(target, TiB_prev = TiB)], by = "target", all.x = TRUE)
+setorder(v1, tier, -TiB)
+kable(v1[, .(Volume = target, Tier = tier, `Real size (TiB)` = fmt(TiB), `On disk (TiB)` = fmt(on_disk_TiB),
+             `Only on tape (TiB)` = fmt(only_on_tape_TiB), `Change (TiB)` = chg(TiB - TiB_prev), Files = fmt(files, 0),
+             `Scan jobs` = jobs, `Not done` = jobs_not_done, `Noted not scanned` = noted_not_scanned)],
+      caption = tabcap(sprintf("Storage per volume in run %s. One row per scanned volume. Change = since run %s. Scan jobs = folders scanned one task each; Not done = tasks that did not finish (no access, failed or stopped), whose data is missing from the sizes; Noted not scanned = links and folders left out on request or unreadable, listed in reports/%s/tables/not_scanned.tsv. Source: tally_volume.tsv.", latest, ifelse(is.na(prev), "- (first run)", prev), latest)))
+```
+
+```{r volume-figure, fig.height = 7, fig.cap = figcap("Real size of each volume over the weekly runs. One panel per volume (y axes differ, so look at each panel's own scale); one point per run; colour = tier; dashed = held only on tape. Source: every run's tally_volume.tsv.")}
+# One small panel per volume, each with its own y scale so small volumes stay readable
+ggplot(vol, aes(run_date, colour = tier)) +
+  geom_line(aes(y = TiB)) + geom_point(aes(y = TiB), size = 1.5) + geom_line(aes(y = only_on_tape_TiB), linetype = "dashed") +
+  facet_wrap(~ target, scales = "free_y", ncol = 4) + scale_colour_manual(values = tier_col) + expand_limits(y = 0) +
+  labs(x = "Scan date", y = "TiB (real size)", colour = "Tier") + theme_bw() + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# By Lab and Team
+
+```{r lab-table}
+# Latest run per Lab/Team: scratch, primary and Mediaflux side by side, total, tape, and change since
+# the previous run and since the first run
+lt <- lab[, .(TiB = sum(TiB), only_on_tape_TiB = sum(only_on_tape_TiB)), by = .(run, run_date, lab)]
+wide <- dcast(lab[run == latest], lab ~ tier, value.var = "TiB", fun.aggregate = sum, fill = 0)
+for (k in names(tier_col)) if (!k %in% names(wide)) wide[, (k) := 0]
+l1 <- merge(wide, lt[run == latest, .(lab, total = TiB, tape = only_on_tape_TiB)], by = "lab")
+l1 <- merge(l1, lt[run == prev, .(lab, total_prev = TiB)], by = "lab", all.x = TRUE)
+l1 <- merge(l1, lt[run == runs[1], .(lab, total_first = TiB)], by = "lab", all.x = TRUE)
+setorder(l1, -total)
+kable(l1[, .(`Lab/Team` = lab, `Scratch (TiB)` = fmt(scratch), `Primary (TiB)` = fmt(primary), `Mediaflux (TiB)` = fmt(mediaflux),
+             `Total (TiB)` = fmt(total), `Only on tape (TiB)` = fmt(tape), `Change (TiB)` = chg(total - total_prev),
+             `Since first run (TiB)` = if (length(runs) > 1) chg(total - total_first) else "")],
+      caption = tabcap(sprintf("Storage per Lab/Team in run %s, by tier. One row per Lab/Team (n = %d), largest first. A file counts to the Lab/Team of the person who owns it, placed from the AD snapshot (%s) and the lab tables in data/lists (collate_storage_by_lab.py); owners it cannot place are in the unassigned and service-account rows, so the rows add up to the volume totals. Change = since run %s; Since first run = since run %s. Source: reports/<RUN>/weekly/tally_lab.tsv.",
+                               latest, nrow(l1), snap[latest], ifelse(is.na(prev), "- (first run)", prev), runs[1])))
+```
+
+```{r lab-figure, fig.height = 6, fig.cap = figcap(sprintf("Total storage of the 15 largest Labs/Teams over the weekly runs. One line per Lab/Team (largest in run %s); total = scratch + primary + Mediaflux real size; one point per run. People are placed in Labs/Teams from the AD snapshot each run used, so a person moving lab moves their data with them. Source: every run's tally_lab.tsv.", latest))}
+# The 15 largest Labs/Teams in the latest run, their total over time
+top <- head(l1$lab, 15)
+ggplot(lt[lab %in% top], aes(run_date, TiB, colour = factor(lab, levels = top))) +
+  geom_line() + geom_point(size = 1.8) + expand_limits(y = 0) +
+  labs(x = "Scan date", y = "TiB (real size)", colour = "Lab/Team") + theme_bw()
+```
+
+# Notes
+
+- Runs in this report: `r paste(runs, collapse = ", ")`. AD snapshot per run: `r paste(sprintf("%s: %s", runs, snap), collapse = "; ")`.
+- A share mounted twice (e.g. /team_folders/oshlack_lab and /oshlack_lab) is counted once, under its own top-level volume.
+- Hard links are counted once within a folder's scan.
+- Built by the weekly_nf pipeline (toolkit repository) from reports/&lt;RUN&gt;/tables; nothing in this report reads the scanned folders.

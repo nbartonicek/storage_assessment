@@ -297,8 +297,16 @@ function setCap(id, html) {
   document.getElementById(id).innerHTML = html + (OWN.size ? ` <b>Shown for file owner: ${esc(ownerLabel())}.</b>` : "");
 } //                  // rows: [folder, project, rule, files, real, alloc, archived, newest day]
 const FILES = M.has_files ? DATA.files : null;
+// Pages for very many files carry only the largest ones (files_partial): every cart action works on
+// those, and the note below says which files they are; folder counts still use the full totals
+const PARTIAL = !!(FILES && M.files_partial);
+const partialNote = () => PARTIAL ? `This page lists the <b>${fmtN(M.files_listed)} largest of ${fmtN(M.n_files)} files</b> (down to ${hs(M.files_min_size)}; ${(100 * M.files_listed_real / Math.max(M.files_all_real, 1)).toFixed(1)} % of the real size), and only these can go in the cart. The smaller files are all in <b>${esc(M.file_list || "the _files.tsv.gz list")}</b> next to this page.` : "";
 const TODAY = new Date();
-const STORE = "storage-report-v2:" + M.scan_root;
+// Saved work belongs to one page: the scanned folder and the scan files (every owner's Total page has
+// the folder "/"). A cart is a list of positions in this page's file list, so it is only restored
+// into the same build with the same list (PAGE_ID); project settings carry over after a rebuild.
+const STORE = "storage-report-v2:" + M.scan_root + "|" + M.scans.join(",");
+const PAGE_ID = M.scans.join(",") + "|" + M.built + "|" + (FILES ? FILES.d.length : 0);
 const COLS = ["green", "amber", "red"];
 const COLVAR = ["var(--green)", "var(--amber)", "var(--red)"];
 
@@ -339,10 +347,13 @@ function defaults() {
 let S = defaults();
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) || "null");
-  if (saved && saved.status && saved.status.length === P.length) S = Object.assign(S, saved);
+  if (saved && saved.status && saved.status.length === P.length) {
+    if (saved.page !== PAGE_ID) saved.cart = [];
+    S = Object.assign(S, saved);
+  }
 } catch (e) { /* storage blocked: start from suggestions */ }
 if (!S.reviewed || S.reviewed.length !== P.length) { S.reviewed = P.map(() => false); S.notes = P.map(() => ""); }
-function persist() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} }
+function persist() { S.page = PAGE_ID; try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} }
 const OPEN = new Set(S.open);
 const SEL = new Set(S.sel);
 const selected = p => SEL.size === 0 || SEL.has(p);          // nothing picked = everything
@@ -496,7 +507,7 @@ function treeCmp(a, b) {
 }
 function renderFolderTree() {
   document.getElementById("tree-box").innerHTML = treeRows(0, 0, Infinity);
-  setCap("cap-tree", `<b>Table 4.</b> Your folders below ${esc(M.scan_root)}, sorted by ${TREE_SORT_LABEL[S.treeSort.k]} (click a column heading to change; within each folder its subfolders follow the same order). Real size and files include all subfolders; On disk = what they occupy now; Archived = share of the real size held only in the archive; Colours = real size split by colour after your project policy (step 2). ▸ opens a folder (30 largest subfolders per level; hover for the full path). + (or right-click) puts the folder and everything below it in the cart (files of the cart type only). ${fmtN(TOT.files)} files in ${fmtN(nDirs())} folders.`);
+  setCap("cap-tree", `<b>Table 4.</b> Your folders below ${esc(M.scan_root)}, sorted by ${TREE_SORT_LABEL[S.treeSort.k]} (click a column heading to change; within each folder its subfolders follow the same order). Real size and files include all subfolders; On disk = what they occupy now; Archived = share of the real size held only in the archive; Colours = real size split by colour after your project policy (step 2). ▸ opens a folder (30 largest subfolders per level; hover for the full path). + (or right-click) puts the folder and everything below it in the cart (files of the cart type only${PARTIAL ? `, and only the ${fmtN(M.files_listed)} largest files this page lists: see step 5` : ""}). ${fmtN(TOT.files)} files in ${fmtN(nDirs())} folders.`);
 }
 // Order of the project rows: by whichever column heading was clicked last (S.projSort).
 // Each column has a sort value; empty text and missing years always go last.
@@ -627,6 +638,20 @@ function toast(msg) { toastEl.textContent = msg; toastEl.style.display = "block"
 function cartChanged() { S.cart = [...CART]; persist(); renderCart(); renderScatter(); renderTop(); renderCounts(); renderTypeList(); }
 // Only files of the cart type go in, so one list never mixes types of data
 function addToCart(ks, what) {
+  // An empty cart takes the colour of what goes in first, when that is all green or all amber, so +,
+  // right-click and the lasso work without choosing the type first. Red (keep) is never chosen this way:
+  // a red cart needs the custodian's explicit agreement, so it is picked on purpose in step 5.
+  ks = [...ks];
+  let switched = "";
+  if (!CART.size && ks.length) {
+    const cs = new Set(ks.map(k => fileColour(k)));
+    const c = cs.size === 1 ? [...cs][0] : -1;
+    if (c >= 0 && c !== 2 && c !== S.cartType) {
+      S.cartType = c;
+      document.querySelectorAll('input[name="carttype"]').forEach(r => { r.checked = +r.value === c; });
+      switched = ` (the cart is now for ${COLS[c]} files)`;
+    }
+  }
   const t = S.cartType, skipped = [0, 0, 0];
   let n = 0, b = 0;
   for (const k of ks) {
@@ -635,8 +660,8 @@ function addToCart(ks, what) {
     if (!CART.has(k)) { CART.add(k); n++; b += FILES.size[k]; }
   }
   const skip = skipped.map((x, c) => x ? `${fmtN(x)} ${COLS[c]}` : "").filter(Boolean).join(", ");
-  toast((n ? `Added ${fmtN(n)} ${COLS[t]} file(s), ${hs(b)}${what ? " (" + what + ")" : ""}` : `Nothing added`) +
-        (skip ? ` - left out ${skip} file(s): your cart is for ${COLS[t]} files` : n ? "" : " (already in the cart)"));
+  toast((n ? `Added ${fmtN(n)} ${COLS[t]} file(s), ${hs(b)}${what ? " (" + what + ")" : ""}${switched}` : `Nothing added`) +
+        (skip ? ` - left out ${skip} file(s): your cart is for ${COLS[t]} files${skipped[2] && !n ? "; to collect red files, choose red in step 5 first" : ""}` : n ? "" : " (already in the cart)"));
   cartChanged();
 }
 function removeFromCart(ks, what) {
@@ -794,7 +819,7 @@ document.getElementById("scatter").addEventListener("mouseleave", () => { tip.st
 // page has it; otherwise the folder's colour split by size stands in for the counts)
 function dirColourCounts(d) {
   const n = [0, 0, 0], z = [0, 0, 0];
-  if (FILES) for (const k of BY_DIR[d]) { const c = fileColour(k); n[c]++; z[c] += FILES.size[k]; }
+  if (FILES && !PARTIAL) for (const k of BY_DIR[d]) { const c = fileColour(k); n[c]++; z[c] += FILES.size[k]; }
   else for (let c = 0; c < 3; c++) { z[c] = DCOL[c][d]; n[c] = DIR.dfiles[d] * DCOL[c][d] / Math.max(DIR.dreal[d], 1); }
   return {n, z};
 }
@@ -949,7 +974,7 @@ function renderTop() {
 const SAVE_BTNS = `<button class="btn" id="save-btn" style="padding:2px 8px">Save progress</button><button class="btn" id="load-btn" style="padding:2px 8px">Load progress</button><input type="file" id="load-file" accept=".json,application/json" hidden>`;
 document.addEventListener("click", e => {
   if (e.target.id === "save-btn") {
-    const payload = {kind: "storage-report-progress", version: 1, scan_root: M.scan_root, built: M.built,
+    const payload = {kind: "storage-report-progress", version: 1, scan_root: M.scan_root, scans: M.scans, page: PAGE_ID, built: M.built,
                      projects: P.map(p => p.name), saved: new Date().toISOString(), state: Object.assign({}, S, {cart: [...CART]})};
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(payload)], {type: "application/json"}));
@@ -966,6 +991,9 @@ document.addEventListener("change", e => {
       const x = JSON.parse(rd.result);
       if (x.kind !== "storage-report-progress") throw new Error("not a progress file from this report");
       if (x.scan_root !== M.scan_root) throw new Error(`it belongs to ${x.scan_root}, not ${M.scan_root}`);
+      if (x.scans && x.scans.join(",") !== M.scans.join(",")) throw new Error(`it belongs to the report of ${x.scans.join(", ")}, not ${M.scans.join(", ")}`);
+      // The cart only goes back into the very same page (older progress files: same build time)
+      const sameList = x.page ? x.page === PAGE_ID : x.built === M.built;
       // Match saved project choices by name, so a rebuilt report with more or fewer projects still loads
       const at = new Map(x.projects.map((n, i) => [n, i])), st = x.state, d = defaults();
       for (const key of ["status", "pubYear", "sensitive", "reviewed", "notes"])
@@ -974,11 +1002,11 @@ document.addEventListener("change", e => {
       SEL.clear(); (st.sel || []).forEach(i => { if (x.projects[i] !== undefined && at.has(x.projects[i])) SEL.add(P.findIndex(p => p.name === x.projects[i])); });
       SEL.delete(-1); S.sel = [...SEL];
       OPEN.clear(); (S.open || []).forEach(i => OPEN.add(i));
-      CART.clear(); if (x.built === M.built) (st.cart || []).forEach(k => { if (FILES && k < FILES.d.length) CART.add(k); });
+      CART.clear(); if (sameList) (st.cart || []).forEach(k => { if (FILES && k < FILES.d.length) CART.add(k); });
       retNs.value = S.retNs; retS.value = S.retS;
       document.querySelectorAll("input[name=carttype]").forEach(b => b.checked = +b.value === S.cartType);
       applyCollapsed(); renderPicker(); refresh();
-      toast(x.built === M.built ? "Progress loaded" : "Progress loaded - the cart was left empty because this report was rebuilt since it was saved");
+      toast(sameList ? "Progress loaded" : "Progress loaded - the cart was left empty because this report was rebuilt since it was saved");
     } catch (err) { alert("Could not load this file: " + err.message); }
     e.target.value = "";
   };
@@ -1019,6 +1047,7 @@ function renderCart() {
     "The cart is empty. Add files in steps 3 and 4 (lasso, right-click or +), or use the button above.";
   const hiddenN = OWN.size ? ks.filter(k => !fileOn(k)).length : 0;
   if (hiddenN) document.getElementById("export-sum").innerHTML += ` <b>${fmtN(hiddenN)} of these belong to people not currently selected.</b> The cart and the download always cover every file in it.`;
+  if (PARTIAL) document.getElementById("export-sum").innerHTML += " " + partialNote();
   // A mixed cart cannot be downloaded until it holds one type again
   document.getElementById("export-btn").disabled = n === 0 || mixed;
   document.getElementById("export-btn").title = mixed ? "Take the files of other types out first" : "";
@@ -1143,13 +1172,14 @@ document.getElementById("meta").textContent =
   (M.n_outside ? ` · ${M.n_outside} file(s) outside this folder left out` : "") +
   // Older reports have no n_dirs_all; only say something when folders were merged
   (M.n_dirs_all > M.n_dirs_shown ? ` · the ${fmtN(M.n_dirs_shown)} largest of ${fmtN(M.n_dirs_all)} folders shown, smaller ones merged into their parent folder` : "") +
+  (PARTIAL ? ` · the cart holds the ${fmtN(M.files_listed)} largest of ${fmtN(M.n_files)} files` : "") +
   (M.file_list ? ` · full file list: ${M.file_list}` : "");
 document.getElementById("notes").innerHTML = `<h2>Notes</h2><ul>
   <li>Sizes come from a <b>metadata-only scan</b> (name, size, date, owner, space on disk). No file was opened, so nothing was brought back from the archive.</li>
   <li>Colours are <b>recommendations</b> from the cleanup rules, not instructions. Removing anything needs the approval of the project's data custodian.</li>
   <li><b>Only deletion is allowed.</b> Copying, moving, opening, compressing or tarring archived files recalls them from the archive, and many at once cause a recall storm. Data will be moved centrally during the migration.</li>
   <li>Retention defaults: ${DATA.retention.nonsensitive_years} years (not sensitive) and ${DATA.retention.sensitive_years} years (sensitive), from national and Victorian guidance; your project's ethics approval or funding agreement may require longer.</li>
-  <li>Folders without any files do not appear; hard links are counted once.</li>${HAS_OWNERS ? `<li>Choosing people changes which files are shown, not their colours: rules, project status and sensitivity always use the whole project, and a project's Last change is for the whole project.</li>` : ""}</ul>`;
+  <li>Folders without any files do not appear; hard links are counted once.</li>${PARTIAL ? `<li>${partialNote()}</li>` : ""}${HAS_OWNERS ? `<li>Choosing people changes which files are shown, not their colours: rules, project status and sensitivity always use the whole project, and a project's Last change is for the whole project.</li>` : ""}</ul>`;
 retNs.value = S.retNs; retS.value = S.retS;
 // Click a step's number (or a subsection heading I-V) to hide or show it
 const STEPS = [...document.querySelectorAll("section.step")].filter(x => x.querySelector("h2 .num"));

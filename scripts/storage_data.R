@@ -168,7 +168,7 @@ effective_colour <- function(f, proj, rules_raw, now = Sys.time()) {
   cats <- rbindlist(lapply(rules_raw$data_categories, function(x)
     data.table(data_category = x$id, max_colour = x$max_colour, all_red = isTRUE(x$all_red),
                derived_red = isTRUE(x$derived_red), years = as.numeric(x$retention_years))))
-  st <- rbindlist(lapply(rules_raw$project_status, function(s) data.table(status = s$id, clock = s$clock, locked = list(unlist(s$locked)))))
+  st <- rbindlist(lapply(rules_raw$project_status, function(s) data.table(status = s$id, clock = s$clock, locked = list(as.character(unlist(s$locked))))))
   colours <- rbindlist(lapply(c(rules_raw$rules, list(rules_raw$default)), function(r) data.table(rule_id = r$id, colour = r$colour, sensitive_ok = isTRUE(r$sensitive_ok))))
   pj <- merge(merge(proj[, .(project, status, last_change, data_category, required_record)], st, by = "status"), cats, by = "data_category")
   pj[, held_years := as.numeric(difftime(now, as.POSIXct(as.Date(last_change)), units = "days")) / 365.25]
@@ -192,7 +192,7 @@ page_common <- function(x) {
   list(
     categories = lapply(rr$categories, function(c) c[c("id", "label", "description")]),
     statuses = lapply(rr$project_status, function(s)
-      list(id = s$id, label = s$label, description = s$description, clock = s$clock, locked = I(unlist(s$locked)))),
+      list(id = s$id, label = s$label, description = s$description, clock = s$clock, locked = I(as.character(unlist(s$locked))), promote = isTRUE(s$promote))),
     retention = list(nonsensitive_years = rr$retention$nonsensitive_years,
                      sensitive_years = rr$retention$sensitive_years,
                      sources = I(unlist(rr$retention$sources))),

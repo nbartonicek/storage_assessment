@@ -29,7 +29,6 @@
   h2 .num { display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; border-radius: 50%;
             background: var(--accent); color: #fff; font-size: 14px; margin-right: 8px; }
   h3 { font-size: 14px; margin: 14px 0 6px; }
-  h2 .num { cursor: pointer; } h2 .num:hover { filter: brightness(1.15); }
   .step.collapsed > :not(h2) { display: none; }
   .subsec { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 6px; }
   .subsec > h3 { cursor: pointer; user-select: none; }
@@ -37,7 +36,7 @@
                      background: var(--kept); color: var(--ink); font-size: 12px; margin-right: 8px; padding: 0 6px; }
   .subsec > h3::after { content: " ▾"; color: var(--muted); } .subsec.collapsed > h3::after { content: " ▸"; }
   .subsec.collapsed > .subbody { display: none; }
-  .picker { position: sticky; top: 44px; }
+  .picker { position: sticky; top: 84px; }
   table.tree th[data-tk] { cursor: pointer; } table.tree th[data-tk]:hover { color: var(--accent); }
   .step.collapsed h2 .num { background: var(--muted); }
   h2 .hint { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
@@ -111,6 +110,12 @@
   .pbar span { display: block; height: 100%; background: var(--accent); }
   tr.done > td { opacity: 0.6; } tr.done > td.keep { opacity: 1; }
   input.notein { width: 170px; }
+  /* Subfolder rows under a project (step 2): their own policy, or the one they inherit */
+  tr.sub > td { background: color-mix(in srgb, var(--kept) 35%, transparent); font-size: 12px; }
+  tr.sub.changed > td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+  tr.sub td.sname { white-space: nowrap; max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+  tr.sub.inherit select, tr.sub.inherit input[type=number] { color: var(--muted); }
+  tr.submore > td { color: var(--muted); font-style: italic; font-size: 12px; }
   .btn.only { padding: 0 6px; font-size: 11.5px; }
   .mixwarn { border: 2px solid var(--red); border-radius: 8px; padding: 10px 14px; margin: 8px 0; color: var(--ink); }
   .mixwarn b.t { color: var(--red); }
@@ -143,6 +148,17 @@
   .ownerbar { background: var(--ink); color: var(--panel); padding: 5px 24px; font-size: 13px; }
   .ownerbar a { color: var(--panel); font-weight: 600; margin-left: 8px; }
   .stickytop { position: sticky; top: 0; z-index: 5; }
+  /* Steps as tabs: one step shown at a time */
+  .tabs { display: flex; gap: 2px; flex-wrap: wrap; background: var(--panel); border-bottom: 1px solid var(--line); padding: 6px 24px 0; }
+  .tabs button { font: inherit; font-size: 13px; border: 1px solid transparent; border-bottom: none; background: none; color: var(--ink2);
+                 padding: 6px 12px; border-radius: 6px 6px 0 0; cursor: pointer; margin-bottom: -1px; }
+  .tabs button:hover { color: var(--accent); }
+  .tabs button[aria-selected=true] { background: var(--bg); border-color: var(--line); color: var(--ink); font-weight: 600; }
+  .tabs button .tn { display: inline-block; width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%;
+                     background: var(--kept); color: var(--ink); font-size: 12px; margin-right: 6px; }
+  .tabs button[aria-selected=true] .tn { background: var(--accent); color: #fff; }
+  section.step.tabhide { display: none; }
+  ul.fields { padding-left: 18px; margin-top: -4px; } ul.fields li { margin: 2px 0; }
 </style>
 </head>
 <body>
@@ -157,12 +173,12 @@
   <div class="peoplelist"><div class="bars" id="bars-people"></div></div>
   <div class="cap" id="cap-people"></div>
 </div>
-<div class="stickytop"><div class="cartbar" id="cartbar"></div><div class="ownerbar" id="ownerbar" hidden></div></div>
+<div class="stickytop"><div class="cartbar" id="cartbar"></div><div class="ownerbar" id="ownerbar" hidden></div><nav class="tabs" id="tabs" role="tablist" aria-label="Report steps"></nav></div>
 <main>
   <div class="danger" role="alert"><b>Do not copy, move, open, compress or tar these files.</b> Most of them live only in the archive. Reading one brings it back from the archive (a <i>recall</i>); doing that for many files at once causes a <b>recall storm</b> that slows the storage for everyone. <b>Deleting is the only action allowed</b> - it does not recall anything. Moving data will happen centrally during the migration.</div>
 
   <section class="step">
-    <h2><span class="num">1</span>Overview<span class="hint">click a step's number to hide or show it · "Save progress" (top bar) keeps your work in a file</span></h2>
+    <h2><span class="num">1</span>Overview<span class="hint">"Save progress" (top bar) keeps your work in a file</span></h2>
     <p class="lead">What you hold, what it costs on disk, and how much the cleanup rules flag. Each file gets a colour: <span class="pill green">green</span> likely removable, <span class="pill amber">amber</span> your judgement, <span class="pill red">red</span> keep. Nothing is removed by this page; removal needs the approval of the project's data custodian.</p>
     <div class="cards" id="cards"></div>
     <div class="legend" id="legend-proj" style="margin-top:14px"></div>
@@ -172,12 +188,19 @@
 
   <section class="step">
     <h2><span class="num">2</span>Set project policy</h2>
-    <p class="lead">You know your projects better than the file dates do. Work down the list, starting with the projects that have the most to clean up (click any column heading to sort by it; click again to reverse). For each project: <b>(a)</b> set its status and whether it holds sensitive (patient, clinical or controlled-access) data, <b>(b)</b> add a note if useful, <b>(c)</b> tick <i>Done</i>, which keeps track of your progress and tells the data custodian which projects you checked. Every colour on the page follows your choices. Untick <i>Show</i> (or press <i>only this</i>) to focus steps 3 and 4 on some projects; all are shown by default.</p>
+    <p class="lead">Work down the list, starting with the projects that have the most to clean up (click a column heading to sort by it; click again to reverse). For each project set:</p>
+    <ul class="lead fields">
+      <li><b>Status</b>: <i>Active</i>, or why it is inactive: <i>not published</i>, <i>published</i>, <i>fully reproducible</i> (raw data held elsewhere, code kept), <i>patent pending</i>, or <i>remove</i> (amber files become green).</li>
+      <li><b>Paper/patent in</b>: for <i>published</i> and <i>patent pending</i>, the year of the paper or the patent application; the retention period starts then. Without a year the last change is used.</li>
+      <li><b>Data</b>: <i>Research</i> (patient samples included: the rules apply as usual), <i>Clinical trial</i> (kept for the longer retention period) or <i>Clinical diagnostics</i> (always kept).</li>
+      <li><b>Note</b> if useful, then tick <b>Done</b>, which keeps track of your progress and tells the data custodian which projects you checked.</li>
+    </ul>
+    <p class="lead">If a project is really several projects, press <b>▸</b> next to its name to open its subfolders (two levels) and set them one by one: a subfolder follows its project until you change it, and its setting then covers everything below it. Every colour on the page follows your choices. Untick <i>Show</i> (or press <i>only this</i>) to focus steps 3 and 4 on some projects; all are shown by default.</p>
     <div class="progress"><div class="row"><b id="prog-text" style="flex:1"></b></div>
       <div class="pbar"><span id="prog-bar"></span></div></div>
     <div class="row note" style="margin-bottom:8px">
-      Retention period: not sensitive <input type="number" id="ret-ns" min="0" max="100"> years,
-      sensitive <input type="number" id="ret-s" min="0" max="100"> years
+      Retention period: research <input type="number" id="ret-ns" min="0" max="100"> years,
+      clinical trial <input type="number" id="ret-s" min="0" max="100"> years; clinical diagnostics: always kept
       <button class="btn" id="proj-reset">Reset to suggestions</button>
     </div>
     <div class="tablewrap"><table id="proj-table"></table></div>
@@ -235,7 +258,6 @@
   <section class="step" id="cart-step">
     <h2><span class="num">5</span>Your cart: estimate and export</h2>
     <p class="lead">Everything you put in the cart, what deleting it would free, and the list (CSV) to take to the data custodian for approval. The list contains no commands; once approved, the files are deleted by you or IT - never copied or moved.</p>
-    <div class="danger" role="alert"><b>Do not copy, move, open, compress or tar these files.</b> Most of them live only in the archive. Reading one brings it back from the archive (a <i>recall</i>); doing that for many files at once causes a <b>recall storm</b> that slows the storage for everyone. <b>Deleting is the only action allowed</b> - it does not recall anything. Moving data will happen centrally during the migration.</div>
     <div class="exportbox">
       <div class="carttype"><b>This cart is for:</b>
         <label><input type="radio" name="carttype" value="0"> <span class="pill green">green</span> likely removable</label>
@@ -246,6 +268,12 @@
         <button class="btn" id="cart-quick"></button>
         <button class="btn" id="cart-clear">Empty the cart</button>
       </div>
+      <!-- Downloads first, so they are found without scrolling past the file list -->
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="export-btn">Download the cart (CSV)</button>
+        <button class="btn" id="decisions-btn">Download project decisions</button>
+      </div>
+      <div class="note" style="margin-top:6px">Project decisions = every project's status, paper/patent year, kind of data, note and whether you reviewed it, with its sizes, plus every subfolder you set separately: send it with the list so the data custodian sees your reasoning.</div>
       <div class="note" id="export-sum" style="margin:8px 0"></div>
       <div class="mixwarn" id="mix-warn" hidden></div>
       <div class="cards" id="sim-cards" style="margin:8px 0"></div>
@@ -255,11 +283,6 @@
       <div class="bars" id="cart-proj"></div>
       <div class="cap" id="cap-cart-proj"></div>
       <div id="cart-list"></div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn primary" id="export-btn">Download the cart (CSV)</button>
-        <button class="btn" id="decisions-btn">Download project decisions</button>
-      </div>
-      <div class="note" style="margin-top:6px">Project decisions = every project's status, publication year, sensitivity, note and whether you reviewed it, with its sizes: send it with the list so the data custodian sees your reasoning.</div>
     </div>
   </section>
 
@@ -337,8 +360,19 @@ const cut = x => x.length > 22 ? x.slice(0, 20) + "…" : x;
 const short = p => { const s = p.split("/").map(cut); return s.length <= 3 ? s.join("/") : `${s[0]}/…/${s[s.length - 2]}/${s[s.length - 1]}`; };
 
 // ---------- State: per-project choices and selection (remembered in this browser if possible) ----------
+// Kind of data. Research data (patient samples included) follows the rules as they are;
+// clinical trial data has the longer retention period; clinical diagnostics data is always kept.
+const SENS = [{id: "research", label: "Research"}, {id: "trial", label: "Clinical trial"}, {id: "diagnostic", label: "Clinical diagnostics"}];
+const sensLabel = id => (SENS.find(s => s.id === id) || SENS[0]).label;
+// Suggested kind: only a declaration in the project register changes it; patient-like words in
+// paths are shown in "Suggested because" for information, but stay Research
+function defaultSens(p) {
+  const w = p.sensitive_why || "";
+  if (!w.startsWith("register:")) return "research";
+  return /trial/i.test(w) ? "trial" : /diagnos|clinical/i.test(w) ? "diagnostic" : "research";
+}
 function defaults() {
-  return {status: P.map(p => p.status), pubYear: P.map(() => ""), sensitive: P.map(p => p.sensitive),
+  return {status: P.map(p => p.status), pubYear: P.map(() => ""), sens: P.map(defaultSens), sub: {}, subOpen: [],
           retNs: DATA.retention.nonsensitive_years, retS: DATA.retention.sensitive_years,
           open: [], sel: [], exportCols: [true, false, false],
           reviewed: P.map(() => false), notes: P.map(() => ""), projSort: {k: "go", dir: -1},
@@ -353,35 +387,80 @@ try {
   }
 } catch (e) { /* storage blocked: start from suggestions */ }
 if (!S.reviewed || S.reviewed.length !== P.length) { S.reviewed = P.map(() => false); S.notes = P.map(() => ""); }
+// Pages saved before the three kinds of data had a yes/no "sensitive" flag: start those from the suggestions
+if (!Array.isArray(S.sens) || S.sens.length !== P.length) S.sens = P.map(defaultSens);
+delete S.sensitive;
+if (!S.sub || typeof S.sub !== "object" || Array.isArray(S.sub)) S.sub = {};
+if (!Array.isArray(S.subOpen)) S.subOpen = [];
+// Statuses that older saved pages may hold but this page no longer offers fall back to the suggestion
+S.status = S.status.map((s, i) => stById[s] ? s : P[i].status);
 function persist() { S.page = PAGE_ID; try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} }
 const OPEN = new Set(S.open);
 const SEL = new Set(S.sel);
 const selected = p => SEL.size === 0 || SEL.has(p);          // nothing picked = everything
 const CART = new Set(FILES ? (S.cart || []).filter(k => k < FILES.d.length) : []);
 
-// ---------- Colour model: rule colour, then the project's status and sensitivity ----------
-// Years since the project's retention clock started; null = clock not started (active)
-function clockYears(p) {
-  const st = stById[S.status[p]];
+// ---------- Policy units: every project, and every subfolder given its own policy ----------
+// S.sub holds the subfolders whose owner changed their policy, by path: {status, sens, pubYear}.
+// A folder follows the nearest folder above it with its own policy, otherwise its project.
+// Folders are listed parents first, so one pass forwards finds that folder for all of them.
+let UNITS = [], DUNIT = new Int32Array(ND).fill(-1);
+function buildUnits() {
+  UNITS = P.map((_, p) => ({p, d: -1}));
+  const own = new Map();
+  for (const path of Object.keys(S.sub)) {
+    const d = DIR_OF_PATH.get(path);
+    if (d === undefined || d === 0 || D.p[d] < 0) continue;    // folder not on this page, or above the projects
+    own.set(d, UNITS.length); UNITS.push({p: D.p[d], d});
+  }
+  for (let d = 0; d < ND; d++) DUNIT[d] = own.has(d) ? own.get(d) : (D.parent[d] >= 0 ? DUNIT[D.parent[d]] : -1);
+}
+// The unit that decides a cell (folder d, project p) or a listed file
+const cellUnit = (d, p) => DUNIT[d] >= 0 ? DUNIT[d] : p;
+const fileUnit = k => cellUnit(FILES.d[k], FILES.p[k]);
+// Policy of a unit: {status, sens, pubYear}
+const uPol = u => u < P.length ? {status: S.status[u], sens: S.sens[u], pubYear: S.pubYear[u]} : S.sub[PATH[UNITS[u].d]];
+// Policy a folder has now (its own or inherited), and the unit it comes from
+const dirUnit = d => DUNIT[d] >= 0 ? DUNIT[d] : D.p[d];
+// Newest file date of each folder and everything below it, for all owners (the retention clock
+// of a subfolder starts at its own last change, whoever is selected)
+const FULL_MDAY = new Float64Array(ND);
+for (const c of ALL_CELLS) FULL_MDAY[c[0]] = Math.max(FULL_MDAY[c[0]], c[7]);
+for (let i = ND - 1; i > 0; i--) FULL_MDAY[D.parent[i]] = Math.max(FULL_MDAY[D.parent[i]], FULL_MDAY[i]);
+const unitLast = u => u < P.length ? new Date(P[u].last_change) : new Date(FULL_MDAY[UNITS[u].d] * 864e5);
+
+// ---------- Colour model: rule colour, then the status and kind of data ----------
+// Years since the unit's retention clock started; null = clock not started (active)
+function clockYears(u) {
+  const pol = uPol(u), st = stById[pol.status];
   if (st.clock === "none") return null;
-  let start = new Date(P[p].last_change);
-  if (st.clock === "publication" && S.pubYear[p]) start = new Date(+S.pubYear[p], 6, 1);
+  let start = unitLast(u);
+  if (st.clock === "publication" && pol.pubYear) start = new Date(+pol.pubYear, 6, 1);
   return (TODAY - start) / (365.25 * 864e5);
 }
 // Effective colour (0 green, 1 amber, 2 red) and whether status/retention held it back,
-// for every project x rule, rebuilt when a project setting changes
+// for every unit x rule, rebuilt when a setting changes
 let EFF;
 function computeEff() {
-  EFF = P.map((_, p) => R.map(r => {
-    const base = COLS.indexOf(r.colour), cat = r.category;
-    if (base < 2 && stById[S.status[p]].locked.includes(cat)) {
-      const y = clockYears(p), limit = S.sensitive[p] ? S.retS : S.retNs;
-      if (y === null || y < limit) return [cat === "raw" ? 2 : 1, true];
-    }
-    // Sensitive data is one step more cautious: green becomes amber (data custodian decides)
-    if (S.sensitive[p] && base === 0 && !r.sensitive_ok) return [1, false];   // unless the rule says another copy is held (sensitive_ok)
-    return [base, false];
-  }));
+  buildUnits();
+  EFF = UNITS.map((_, u) => {
+    const pol = uPol(u), st = stById[pol.status];
+    return R.map(r => {
+      const base = COLS.indexOf(r.colour), cat = r.category;
+      // Clinical diagnostics data is kept, whatever the rule says
+      if (pol.sens === "diagnostic") return [2, base < 2];
+      if (base < 2 && st.locked.includes(cat)) {
+        const y = clockYears(u), limit = pol.sens === "trial" ? S.retS : S.retNs;
+        if (y === null || y < limit) return [cat === "raw" ? 2 : 1, true];
+      }
+      // Clinical trial data is one step more cautious: green becomes amber (data custodian decides),
+      // unless the rule says another copy is held (sensitive_ok)
+      if (pol.sens === "trial") return [base === 0 && !r.sensitive_ok ? 1 : base, false];
+      // "Remove": the owner wants it gone, so amber (owner's judgement) becomes green; red stays red
+      if (st.promote && base === 1) return [0, false];
+      return [base, false];
+    });
+  });
 }
 
 // ---------- Aggregation: per folder direct and recursive totals, per colour ----------
@@ -423,7 +502,7 @@ function computeColours() {
   DCOL = [new Float64Array(ND), new Float64Array(ND), new Float64Array(ND)];  // direct, by folder
   PCOL = P.map(() => [0, 0, 0]); HELD = 0;
   for (const [d, p, r, , real] of CELLS) {
-    const [c, held] = EFF[p][r];
+    const [c, held] = EFF[cellUnit(d, p)][r];
     DCOL[c][d] += real; COL[c][d] += real; PCOL[p][c] += real; if (held) HELD += real;
   }
   for (let i = ND - 1; i > 0; i--) for (let c = 0; c < 3; c++) COL[c][D.parent[i]] += COL[c][i];
@@ -513,12 +592,13 @@ function renderFolderTree() {
 // Each column has a sort value; empty text and missing years always go last.
 const PROJ_COLS = [
   ["show", "Show", 0, "Show this project in steps 3 and 4"], ["done", "Done", 0, "Tick when you have set this project's policy"],
-  ["name", "Project", 0], ["real", "Real size", 1], ["go", "Could go", 1, "Green + amber: what the rules suggest could go"],
+  ["name", "Project", 0, "▸ opens the project's subfolders, so you can set them one by one"], ["real", "Real size", 1], ["go", "Could go", 1, "Green + amber: what the rules suggest could go"],
   ["alloc", "On disk", 1], ["arch", "Archived", 1], ["last", "Last change", 0], ["status", "Status", 0],
-  ["pub", "Published in", 0], ["sens", "Sensitivity", 0], ["colours", "Colours", 0, "Sorts by the share that could go (green + amber)"],
+  ["pub", "Paper/patent in", 0, "Year of the paper or the patent application: the retention period starts then"], ["sens", "Data", 0, "Research, clinical trial or clinical diagnostics data"],
+  ["colours", "Colours", 0, "Sorts by the share that could go (green + amber)"],
   ["note", "Note", 0], ["why", "Suggested because", 0]];
 // First click on a column: text and dates ascending, numbers and ticks descending
-const PROJ_ASC = new Set(["name", "last", "status", "note", "why"]);
+const PROJ_ASC = new Set(["name", "last", "status", "sens", "note", "why"]);
 function projSortValue(k, i) {
   const p = P[i];
   switch (k) {
@@ -532,7 +612,7 @@ function projSortValue(k, i) {
     case "last": return p.last_change;
     case "status": return ST.findIndex(s => s.id === S.status[i]);
     case "pub": return S.pubYear[i] ? +S.pubYear[i] : null;
-    case "sens": return S.sensitive[i] ? 1 : 0;
+    case "sens": return SENS.findIndex(s => s.id === S.sens[i]);
     case "colours": return (PCOL[i][0] + PCOL[i][1]) / Math.max(p.real, 1);
     case "note": return S.notes[i] ? S.notes[i].toLowerCase() : null;
     case "why": return p.sensitive_why.toLowerCase();
@@ -552,36 +632,87 @@ function renderProgress() {
   document.getElementById("prog-text").textContent = `Done: ${n} of ${nProj()} projects (${hs(done)} of ${hs(TOT.real)})`;
   document.getElementById("prog-bar").style.width = (100 * done / TOT.real) + "%";
 }
+// The three policy cells (status, paper/patent year, kind of data) of a project row (data-i) or a
+// subfolder row (data-sd); the year only counts for statuses whose clock starts at that year
+function policyCells(pol, attr, name) {
+  const thisYear = TODAY.getFullYear(), yr = stById[pol.status].clock === "publication";
+  return `<td><select ${attr} data-k="status" aria-label="Status of ${esc(name)}">${ST.map(s => `<option value="${s.id}" ${pol.status === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select></td>
+        <td class="nowrap"><input type="number" ${attr} data-k="pub" min="1990" max="${thisYear}" placeholder="year" value="${esc(pol.pubYear || "")}" ${yr ? "" : "disabled"} aria-label="Paper or patent year of ${esc(name)}">${yr && !pol.pubYear ? ' <span class="warn" title="Without a year the last change is used">⚠</span>' : ""}</td>
+        <td><select ${attr} data-k="sens" aria-label="Kind of data in ${esc(name)}">${SENS.map(s => `<option value="${s.id}" ${pol.sens === s.id ? "selected" : ""}>${s.label}</option>`).join("")}</select></td>`;
+}
+const hasKids = d => KIDS[d].some(x => DIR.files[x] > 0);
+const subOpen = d => S.subOpen.includes(PATH[d]);
+// Where a folder's policy comes from, in words
+function policySource(d) {
+  if (S.sub[PATH[d]]) return "own setting (covers everything below it)";
+  return DUNIT[d] >= 0 ? `follows ${esc(D.name[UNITS[DUNIT[d]].d])}/` : "follows the project";
+}
+// Subfolder rows of folder d: its 30 largest subfolders; the project's children are depth 1,
+// their children depth 2, which is as deep as the table opens
+function subRows(d, depth) {
+  const kids = KIDS[d].filter(k => DIR.files[k] > 0).sort((a, b) => DIR.real[b] - DIR.real[a]);
+  const shown = kids.slice(0, 30);
+  let html = shown.map(k => {
+    const own = !!S.sub[PATH[k]], pol = uPol(dirUnit(k)), canOpen = depth < 2 && hasKids(k), open = canOpen && subOpen(k);
+    const row = `<tr class="sub ${own ? "changed" : "inherit"}">
+        <td></td><td></td>
+        <td class="sname" style="padding-left:${10 + 18 * depth}px" title="${esc(PATH[k])}"><span class="tog" data-subo="${k}">${canOpen ? (open ? "▾" : "▸") : ""}</span>${esc(D.name[k])}/</td>
+        <td class="n">${hs(DIR.real[k])}</td><td class="n">${hs(COL[0][k] + COL[1][k])}</td><td class="n">${hs(DIR.alloc[k])}</td><td class="n">${pct(DIR.arch[k] / Math.max(DIR.real[k], 1))}</td>
+        <td class="nowrap">${dayStr(FULL_MDAY[k])}</td>
+        ${policyCells(pol, `data-sd="${k}"`, PATH[k])}
+        <td>${cbar(COL[0][k], COL[1][k], COL[2][k])}</td>
+        <td>${own ? `<button class="btn only" data-unsub="${k}" title="Drop this folder's own setting, so it follows the folder above it again">use the setting above</button>` : ""}</td>
+        <td class="why">${policySource(k)}</td></tr>`;
+    return row + (open ? subRows(k, depth + 1) : "");
+  }).join("");
+  if (kids.length > shown.length)
+    html += `<tr class="submore"><td></td><td></td><td style="padding-left:${28 + 18 * depth}px" colspan="12">${kids.length - shown.length} smaller folder(s), ${hs(kids.slice(shown.length).reduce((a, k) => a + DIR.real[k], 0))}: they follow ${depth > 1 ? "the folder above" : "the project"}</td></tr>`;
+  return html;
+}
+// Number of subfolders with their own policy in a project
+const nOwn = i => Object.keys(S.sub).filter(path => { const d = DIR_OF_PATH.get(path); return d !== undefined && D.p[d] === i; }).length;
 function renderProjects() {
-  const thisYear = TODAY.getFullYear();
   renderProgress();
   const ps = S.projSort || {};
   document.getElementById("proj-table").innerHTML =
     `<tr>${PROJ_COLS.map(([k, lab, n, tip]) => `<th class="sortable ${n ? "n" : ""}" data-pk="${k}"${tip ? ` title="${esc(tip)}"` : ""}>${lab}${ps.k === k ? (ps.dir < 0 ? " ▾" : " ▴") : ""}${k === "show" && SEL.size ? ` <a href="#" data-showall>(all)</a>` : ""}</th>`).join("")}</tr>` +
     projOrder().map(i => { const p = P[i];
-      const changed = S.status[i] !== p.status || S.sensitive[i] !== p.sensitive || S.pubYear[i];
-      const pub = S.status[i] === "inactive_published", pd = PROJ_DIR[i];
+      const changed = S.status[i] !== p.status || S.sens[i] !== defaultSens(p) || S.pubYear[i];
+      const pd = PROJ_DIR[i], canOpen = pd > 0 && hasKids(pd), open = canOpen && subOpen(pd), no = nOwn(i);
       const main = `<tr class="${changed ? "changed" : ""} ${S.reviewed[i] ? "done" : ""}">
         <td class="keep nowrap"><input type="checkbox" data-i="${i}" data-k="show" ${selected(i) ? "checked" : ""} aria-label="Show ${esc(p.name)}"> <button class="btn only" data-only="${i}" title="Show only this project in steps 3 and 4">only this</button></td>
         <td class="keep" style="text-align:center"><input type="checkbox" data-i="${i}" data-k="rev" ${S.reviewed[i] ? "checked" : ""} aria-label="${esc(p.name)} done"></td>
-        <td><b>${esc(p.name)}</b></td><td class="n">${hs(p.real)}</td><td class="n">${hs(PCOL[i][0] + PCOL[i][1])}</td><td class="n">${hs(PROJ[i].alloc)}</td><td class="n">${pct(PROJ[i].arch / Math.max(p.real, 1))}</td>
+        <td class="nowrap">${canOpen ? `<span class="tog" data-subo="${pd}" title="${open ? "Close" : "Open"} the subfolders, to set them one by one">${open ? "▾" : "▸"}</span>` : `<span class="tog"></span>`}<b>${esc(p.name)}</b>${no ? ` <span class="note">(${no} subfolder${no > 1 ? "s" : ""} set separately)</span>` : ""}</td>
+        <td class="n">${hs(p.real)}</td><td class="n">${hs(PCOL[i][0] + PCOL[i][1])}</td><td class="n">${hs(PROJ[i].alloc)}</td><td class="n">${pct(PROJ[i].arch / Math.max(p.real, 1))}</td>
         <td class="nowrap">${p.last_change}</td>
-        <td><select data-i="${i}" data-k="status" aria-label="Status of ${esc(p.name)}">${ST.map(s => `<option value="${s.id}" ${S.status[i] === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select></td>
-        <td class="nowrap"><input type="number" data-i="${i}" data-k="pub" min="1990" max="${thisYear}" placeholder="year" value="${S.pubYear[i]}" ${pub ? "" : "disabled"} aria-label="Publication year of ${esc(p.name)}">${pub && !S.pubYear[i] ? ' <span class="warn" title="Without a year the last change is used">⚠</span>' : ""}</td>
-        <td><select data-i="${i}" data-k="sens" aria-label="Sensitivity of ${esc(p.name)}"><option value="0" ${S.sensitive[i] ? "" : "selected"}>Not sensitive</option><option value="1" ${S.sensitive[i] ? "selected" : ""}>Sensitive</option></select></td>
+        ${policyCells({status: S.status[i], pubYear: S.pubYear[i], sens: S.sens[i]}, `data-i="${i}"`, p.name)}
         <td>${cbar(...PCOL[i])}</td>
         <td class="keep"><input type="text" class="notein" data-i="${i}" data-k="note" placeholder="e.g. paper in review" value="${esc(S.notes[i])}" aria-label="Note for ${esc(p.name)}"></td>
-        <td class="why">${p.status === "active" ? "changed within " + M.active_months + " months; " : "no change for " + M.active_months + "+ months; "}${esc(p.sensitive_why)}</td></tr>`;
-      return main;
+        <td class="why">${p.status === "active" ? "changed within " + M.active_months + " months; " : "no change for " + M.active_months + "+ months; "}${esc(p.sensitive_why)}${p.sensitive_why.startsWith("register:") || p.sensitive_why.startsWith("nothing") ? "" : " (for information: research data with patient samples is treated as research)"}</td></tr>`;
+      return main + (open ? subRows(pd, 1) : "");
     }).join("");
-  const st = ST.map(s => `<b>${esc(s.label)}</b>: ${s.locked.map(c => esc(CATS.find(x => x.id === c).label.toLowerCase())).join(" and ")} are held (raw data red, other data amber) ${s.clock === "none" ? "while the work is active" : s.clock === "publication" ? "until the retention period after publication has passed" : "until the retention period after the last change has passed"}`).join("; ");
-  setCap("cap-proj", `<b>Table 1.</b> Your ${nProj()} projects (folders ${M.project_level > 1 ? M.project_level + " levels" : "directly"} below ${esc(M.scan_root)}). Real size = logical size of all files; On disk = what they occupy now (what quotas count); Archived = share of the real size held only in the archive (files ≥ 64 KiB with < 10 % on disk), which looks normal in a folder listing but hardly counts in quotas. Status and sensitivity are suggestions from the newest file date and from patient-like words or accession IDs in paths; change them and every colour follows. ${st}. Sensitive projects use the longer retention period, and their green files become amber. Could go = green + amber, what the rules suggest could be removed. Choices, notes and ticks are kept in this browser only - save them with "Save progress" at the top, or download them in step 5.`);
+  const stTxt = s => (s.locked.length
+      ? `${s.locked.map(c => esc(CATS.find(x => x.id === c).label.toLowerCase())).join(" and ")} are held (raw data red, other data amber) ${s.clock === "none" ? "while the work is active" : s.clock === "publication" ? "until the retention period after the paper or patent year has passed" : "until the retention period after the last change has passed"}`
+      : "nothing is held by the status, so the rule colours apply") + (s.promote ? "; amber files become green, red files stay red" : "");
+  const st = ST.map(s => `<b>${esc(s.label)}</b>: ${stTxt(s)}`).join("; ");
+  setCap("cap-proj", `<b>Table 1.</b> Your ${nProj()} projects (folders ${M.project_level > 1 ? M.project_level + " levels" : "directly"} below ${esc(M.scan_root)}); ▸ opens a project's subfolders (two levels, 30 largest per folder), each of which can have its own status and kind of data, covering everything below it. Real size = logical size of all files; On disk = what they occupy now (what quotas count); Archived = share of the real size held only in the archive (files ≥ 64 KiB with < 10 % on disk), which looks normal in a folder listing but hardly counts in quotas. Status is suggested from the newest file date, and every project starts as Research data unless the project register says otherwise; change them and every colour follows. ${st}. <b>Research</b> data (patient samples included) follows the rules; <b>Clinical trial</b> data is held for the longer retention period and its green files become amber; <b>Clinical diagnostics</b> data is always kept (red). Could go = green + amber, what the rules suggest could be removed. Choices, notes and ticks are kept in this browser only - save them with "Save progress" at the top, or download them in step 5.`);
 }
 document.getElementById("proj-table").addEventListener("change", e => {
-  const i = +e.target.dataset.i, k = e.target.dataset.k; if (!k) return;
+  const k = e.target.dataset.k; if (!k) return;
+  // A subfolder row: the first change gives the folder its own setting, starting from what it inherited
+  if (e.target.dataset.sd !== undefined) {
+    const d = +e.target.dataset.sd, path = PATH[d];
+    if (!S.sub[path]) S.sub[path] = Object.assign({}, uPol(dirUnit(d)));
+    const pol = S.sub[path];
+    if (k === "status") pol.status = e.target.value;
+    if (k === "pub") pol.pubYear = e.target.value;
+    if (k === "sens") pol.sens = e.target.value;
+    refresh(); return;
+  }
+  const i = +e.target.dataset.i;
   if (k === "status") S.status[i] = e.target.value;
   if (k === "pub") S.pubYear[i] = e.target.value;
-  if (k === "sens") S.sensitive[i] = e.target.value === "1";
+  if (k === "sens") S.sens[i] = e.target.value;
   if (k === "note") { S.notes[i] = e.target.value; persist(); return; }
   if (k === "rev") { S.reviewed[i] = e.target.checked; persist(); renderProjects(); return; }
   if (k === "show") { setShown(i, e.target.checked); return; }
@@ -589,6 +720,16 @@ document.getElementById("proj-table").addEventListener("change", e => {
 });
 document.getElementById("proj-table").addEventListener("click", e => {
   const b = e.target.closest("button[data-only]"); if (b) { focusOn(+b.dataset.only); return; }
+  // ▸ opens or closes a project's (or subfolder's) subfolders
+  const t = e.target.closest("[data-subo]");
+  if (t && t.textContent) {
+    const path = PATH[+t.dataset.subo];
+    S.subOpen = S.subOpen.includes(path) ? S.subOpen.filter(x => x !== path) : S.subOpen.concat(path);
+    persist(); renderProjects(); return;
+  }
+  // "use the setting above": the folder follows its parent (or project) again
+  const u = e.target.closest("button[data-unsub]");
+  if (u) { delete S.sub[PATH[+u.dataset.unsub]]; refresh(); return; }
   // A click on a column heading sorts by it; a second click on the same heading reverses
   const th = e.target.closest("th[data-pk]");
   if (th && !e.target.closest("[data-showall]")) {
@@ -612,7 +753,7 @@ const retNs = document.getElementById("ret-ns"), retS = document.getElementById(
 retNs.onchange = () => { S.retNs = Math.max(0, +retNs.value || 0); refresh(); };
 retS.onchange = () => { S.retS = Math.max(0, +retS.value || 0); refresh(); };
 document.getElementById("proj-reset").onclick = () => {
-  const d = defaults(); S.status = d.status; S.pubYear = d.pubYear; S.sensitive = d.sensitive;
+  const d = defaults(); S.status = d.status; S.pubYear = d.pubYear; S.sens = d.sens; S.sub = {};
   S.retNs = d.retNs; S.retS = d.retS; retNs.value = S.retNs; retS.value = S.retS; refresh();
 };
 
@@ -624,7 +765,7 @@ function rebuildByDir() {
   if (FILES) for (let k = 0; k < FILES.d.length; k++) if (fileOn(k)) BY_DIR[FILES.d[k]].push(k);
 }
 rebuildByDir();
-const fileColour = k => EFF[FILES.p[k]][FILES.r[k]][0];
+const fileColour = k => EFF[fileUnit(k)][FILES.r[k]][0];
 // All folders under (and including) folder d
 function subtree(d) { const out = [d]; for (let j = 0; j < out.length; j++) out.push(...KIDS[out[j]]); return out; }
 const filesInDirs = ds => ds.flatMap(d => BY_DIR[d]);
@@ -861,6 +1002,14 @@ document.getElementById("bars-count").addEventListener("click", e => {
 function renderTypes() {
   const nE = DATA.ext_names.length, by = Array.from({length: nE}, () => [0, 0, 0]), nf = new Float64Array(nE);
   for (const [e, p, r, files, real] of TYPES) { if (!selected(p)) continue; by[e][EFF[p][r][0]] += real; nf[e] += files; }
+  // TYPES are added up per project; files in subfolders with their own policy are moved to their
+  // own colour using the file list (on pages that list only the largest files, those files)
+  if (FILES && UNITS.length > P.length) for (let k = 0; k < FILES.d.length; k++) {
+    const u = fileUnit(k), p = FILES.p[k];
+    if (u === p || !fileOn(k) || !selected(p)) continue;
+    const e = FILES.e[k], from = EFF[p][FILES.r[k]][0], to = EFF[u][FILES.r[k]][0];
+    if (from !== to) { by[e][from] = Math.max(0, by[e][from] - FILES.size[k]); by[e][to] += FILES.size[k]; }
+  }
   const top = by.map((c, e) => [e, c[0] + c[1] + c[2]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 15);
   const max = top.length ? top[0][1] : 1;
   document.getElementById("legend-types").innerHTML = legendHtml;
@@ -878,7 +1027,7 @@ function typeListRows() {
   const out = [];
   for (let k = 0; k < FILES.d.length; k++) {
     if (FILES.e[k] !== typePick.e || !fileOn(k)) continue;
-    const p = FILES.p[k]; if (!selected(p) || EFF[p][FILES.r[k]][0] !== typePick.c) continue;
+    const p = FILES.p[k]; if (!selected(p) || fileColour(k) !== typePick.c) continue;
     out.push(k);
   }
   return out.sort((a, b) => FILES.size[b] - FILES.size[a]);
@@ -932,9 +1081,9 @@ document.getElementById("bars-types").addEventListener("click", e => {
 let ruleSort = {k: "real", dir: -1};
 function renderRules() {
   const rows = R.map((r, i) => ({i, id: r.id, title: r.title, colour: r.colour, files: 0, real: 0, arch: 0, eff: [0, 0, 0]}));
-  for (const [, p, r, files, real, , arch] of CELLS) {
+  for (const [d, p, r, files, real, , arch] of CELLS) {
     if (!selected(p)) continue;
-    const x = rows[r]; x.files += files; x.real += real; x.arch += arch; x.eff[EFF[p][r][0]] += real;
+    const x = rows[r]; x.files += files; x.real += real; x.arch += arch; x.eff[EFF[cellUnit(d, p)][r][0]] += real;
   }
   const used = rows.filter(x => x.files > 0);
   const key = {real: x => x.real, files: x => x.files, arch: x => x.arch, id: x => x.i, colour: x => COLS.indexOf(x.colour)}[ruleSort.k];
@@ -964,7 +1113,7 @@ function renderTop() {
   }
   document.getElementById("top-table").innerHTML = `<tr><th></th><th>File</th><th class="n">Real size</th><th>Archived</th><th>Colour</th><th>Rule</th><th>Last change</th>${HAS_OWNERS ? "<th>Owner</th>" : ""}</tr>` +
     rows.map(x => {
-      const c = COLS[EFF[x.p][x.r][0]];
+      const c = COLS[x.k >= 0 ? fileColour(x.k) : EFF[x.p][x.r][0]];
       return `<tr><td>${FILES ? addBtn(x.k) : ""}</td><td style="word-break:break-all">${esc(x.path)}</td><td class="n">${hs(x.size)}</td><td>${x.arch ? "yes" : "no"}</td><td><span class="pill ${c}">${c}</span></td><td class="why"><b>${R[x.r].id}</b> ${esc(R[x.r].title)}</td><td class="nowrap">${x.date}</td>${HAS_OWNERS ? `<td class="nowrap">${esc(OWNERS[x.o])}</td>` : ""}</tr>`;
     }).join("");
   setCap("cap-top", `<b>Table 2.</b> The ${rows.length} largest single files${SEL.size ? " in " + esc(focusLabel()) : ""}, out of ${fmtN(TOT.files)} in all projects. Real (logical) size; Archived = held only in the archive (≥ 64 KiB with < 10 % on disk); Colour = after your project settings; Rule = the cleanup rule that decided the file. Paths below ${esc(M.scan_root)}.`);
@@ -996,9 +1145,13 @@ document.addEventListener("change", e => {
       const sameList = x.page ? x.page === PAGE_ID : x.built === M.built;
       // Match saved project choices by name, so a rebuilt report with more or fewer projects still loads
       const at = new Map(x.projects.map((n, i) => [n, i])), st = x.state, d = defaults();
-      for (const key of ["status", "pubYear", "sensitive", "reviewed", "notes"])
+      for (const key of ["status", "pubYear", "sens", "reviewed", "notes"])
         S[key] = P.map((p, i) => at.has(p.name) && st[key] && st[key][at.get(p.name)] !== undefined ? st[key][at.get(p.name)] : d[key][i]);
       for (const key of ["retNs", "retS", "cartType", "treeSort", "lassoMode", "projSort", "open"]) if (st[key] !== undefined) S[key] = st[key];
+      // Subfolder settings are kept by path; older progress files have none. Unknown statuses fall back.
+      S.sub = st.sub && typeof st.sub === "object" ? st.sub : {}; S.subOpen = Array.isArray(st.subOpen) ? st.subOpen : [];
+      S.status = S.status.map((x, i) => stById[x] ? x : P[i].status);
+      S.sens = S.sens.map((x, i) => SENS.some(s => s.id === x) ? x : defaultSens(P[i]));
       SEL.clear(); (st.sel || []).forEach(i => { if (x.projects[i] !== undefined && at.has(x.projects[i])) SEL.add(P.findIndex(p => p.name === x.projects[i])); });
       SEL.delete(-1); S.sel = [...SEL];
       OPEN.clear(); (S.open || []).forEach(i => OPEN.add(i));
@@ -1089,11 +1242,12 @@ function saveCsv(lines, label) {
 }
 // One CSV line per file: rows are [file index, effective colour]
 function downloadFiles(rows, label) {
-  const lines = [["path", "size_bytes", "size", "colour", "rule", "rule_title", "archived", "project", "project_status", "file_owner"].join(",")];
+  const lines = [["path", "size_bytes", "size", "colour", "rule", "rule_title", "archived", "project", "project_status", "file_owner", "data_kind", "policy_set_at"].join(",")];
   for (const [k, c] of rows) {
-    const p = FILES.p[k], r = FILES.r[k];
+    const p = FILES.p[k], r = FILES.r[k], u = fileUnit(k), pol = uPol(u);
     lines.push([csvq(filePath(k)), FILES.size[k], csvq(hs(FILES.size[k])), COLS[c], R[r].id, csvq(R[r].title),
-                FILES.arch[k] ? "yes" : "no", csvq(P[p].name), csvq(stById[S.status[p]].label), csvq(HAS_OWNERS ? OWNERS[FILES.o[k]] : "")].join(","));
+                FILES.arch[k] ? "yes" : "no", csvq(P[p].name), csvq(stById[pol.status].label), csvq(HAS_OWNERS ? OWNERS[FILES.o[k]] : ""),
+                csvq(sensLabel(pol.sens)), csvq(u < P.length ? P[p].name : PATH[UNITS[u].d])].join(","));
   }
   saveCsv(lines, label);
 }
@@ -1102,10 +1256,17 @@ document.getElementById("export-btn").onclick = () =>
 
 // Project decisions (step 2) as a CSV
 document.getElementById("decisions-btn").onclick = () => {
-  const lines = [["file_owner", "project", "real_size_bytes", "real_size", "could_go_bytes", "status", "published_in", "sensitivity", "reviewed", "note", "green_bytes", "amber_bytes", "red_bytes"].join(",")];
+  // One line per project, then one per subfolder with its own setting (folder = its path; its sizes
+  // include everything below it)
+  const lines = [["file_owner", "project", "real_size_bytes", "real_size", "could_go_bytes", "status", "published_in", "sensitivity", "reviewed", "note", "green_bytes", "amber_bytes", "red_bytes", "folder"].join(",")];
   P.forEach((p, i) => hasData(i) && lines.push([csvq(ownerLabel()), csvq(p.name), p.real, csvq(hs(p.real)), Math.round(PCOL[i][0] + PCOL[i][1]), csvq(stById[S.status[i]].label),
-    S.pubYear[i] || "", S.sensitive[i] ? "sensitive" : "not sensitive", S.reviewed[i] ? "yes" : "no", csvq(S.notes[i]),
-    Math.round(PCOL[i][0]), Math.round(PCOL[i][1]), Math.round(PCOL[i][2])].join(",")));
+    S.pubYear[i] || "", csvq(sensLabel(S.sens[i])), S.reviewed[i] ? "yes" : "no", csvq(S.notes[i]),
+    Math.round(PCOL[i][0]), Math.round(PCOL[i][1]), Math.round(PCOL[i][2]), ""].join(",")));
+  for (const [path, pol] of Object.entries(S.sub)) {
+    const d = DIR_OF_PATH.get(path); if (d === undefined || D.p[d] < 0 || !DIR.files[d]) continue;
+    lines.push([csvq(ownerLabel()), csvq(P[D.p[d]].name), Math.round(DIR.real[d]), csvq(hs(DIR.real[d])), Math.round(COL[0][d] + COL[1][d]), csvq(stById[pol.status].label),
+      pol.pubYear || "", csvq(sensLabel(pol.sens)), "", "", Math.round(COL[0][d]), Math.round(COL[1][d]), Math.round(COL[2][d]), csvq(path)].join(","));
+  }
   saveCsv(lines, "project_decisions");
 };
 
@@ -1116,7 +1277,7 @@ function renderPeople() {
   if (!HAS_OWNERS) return;
   document.getElementById("people").hidden = false;
   const by = OWNERS.map((name, o) => ({o, name, real: 0, files: 0, col: [0, 0, 0]}));
-  for (const c of ALL_CELLS) { const x = by[c[8]]; x.files += c[3]; x.real += c[4]; x.col[EFF[c[1]][c[2]][0]] += c[4]; }
+  for (const c of ALL_CELLS) { const x = by[c[8]]; x.files += c[3]; x.real += c[4]; x.col[EFF[cellUnit(c[0], c[1])][c[2]][0]] += c[4]; }
   by.sort((a, b) => b.real - a.real);
   const max = Math.max(by[0].real, 1);
   document.getElementById("legend-people").innerHTML = legendHtml;
@@ -1152,7 +1313,7 @@ document.getElementById("bars-people").addEventListener("click", e => {
 document.getElementById("bars-people").addEventListener("mousemove", e => {
   const el = e.target.closest("[data-ownbar]"); if (!el) { tip.style.display = "none"; return; }
   const o = +el.dataset.ownbar; let real = 0, files = 0; const col = [0, 0, 0], ps = new Set();
-  for (const c of ALL_CELLS) if (c[8] === o) { files += c[3]; real += c[4]; col[EFF[c[1]][c[2]][0]] += c[4]; ps.add(c[1]); }
+  for (const c of ALL_CELLS) if (c[8] === o) { files += c[3]; real += c[4]; col[EFF[cellUnit(c[0], c[1])][c[2]][0]] += c[4]; ps.add(c[1]); }
   tip.innerHTML = `<div class="p">${esc(OWNERS[o])}</div><div>${hs(real)} real size, ${fmtN(files)} files, in ${ps.size} project(s)</div>` +
     [0, 1, 2].map(c => col[c] > 0 ? `<div><span class="pill ${COLS[c]}">${COLS[c]}</span> ${hs(col[c])} (${pct(col[c] / Math.max(real, 1))})</div>` : "").join("") +
     `<div class="f" style="margin-top:4px">Click to focus the report on them.</div>`;
@@ -1178,25 +1339,41 @@ document.getElementById("notes").innerHTML = `<h2>Notes</h2><ul>
   <li>Sizes come from a <b>metadata-only scan</b> (name, size, date, owner, space on disk). No file was opened, so nothing was brought back from the archive.</li>
   <li>Colours are <b>recommendations</b> from the cleanup rules, not instructions. Removing anything needs the approval of the project's data custodian.</li>
   <li><b>Only deletion is allowed.</b> Copying, moving, opening, compressing or tarring archived files recalls them from the archive, and many at once cause a recall storm. Data will be moved centrally during the migration.</li>
-  <li>Retention defaults: ${DATA.retention.nonsensitive_years} years (not sensitive) and ${DATA.retention.sensitive_years} years (sensitive), from national and Victorian guidance; your project's ethics approval or funding agreement may require longer.</li>
-  <li>Folders without any files do not appear; hard links are counted once.</li>${PARTIAL ? `<li>${partialNote()}</li>` : ""}${HAS_OWNERS ? `<li>Choosing people changes which files are shown, not their colours: rules, project status and sensitivity always use the whole project, and a project's Last change is for the whole project.</li>` : ""}</ul>`;
+  <li>Retention defaults: ${DATA.retention.nonsensitive_years} years (research) and ${DATA.retention.sensitive_years} years (clinical trial), from national and Victorian guidance; clinical diagnostics data is always kept. Your project's ethics approval or funding agreement may require longer.</li>
+  <li>Folders without any files do not appear; hard links are counted once.</li>${PARTIAL ? `<li>${partialNote()}</li>` : ""}${HAS_OWNERS ? `<li>Choosing people changes which files are shown, not their colours: rules, status and kind of data always use the whole project (or subfolder), and Last change is for all its files.</li>` : ""}</ul>`;
 retNs.value = S.retNs; retS.value = S.retS;
-// Click a step's number (or a subsection heading I-V) to hide or show it
-const STEPS = [...document.querySelectorAll("section.step")].filter(x => x.querySelector("h2 .num"));
+// Steps are tabs: one step is shown at a time, chosen in the tab bar (remembered in this browser).
+// Subsection headings I-V still hide or show their part, for this visit only.
+const STEPS = [...document.querySelectorAll("section.step")].filter(x => x.querySelector("h2 .num") || x.id === "notes");
 const SUBS = [...document.querySelectorAll(".subsec")];
-// Every step and subsection starts open when the page is opened; hiding lasts for this visit only
 S.collapsed = []; S.subCollapsed = [];
 function applyCollapsed() {
-  STEPS.forEach((sec, j) => sec.classList.toggle("collapsed", S.collapsed.includes(j)));
   SUBS.forEach((sec, j) => sec.classList.toggle("collapsed", S.subCollapsed.includes(j)));
 }
 const onKey = flip => e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } };
-STEPS.forEach(sec => {
-  const num = sec.querySelector("h2 .num");
-  num.title = "Click to hide or show this step"; num.setAttribute("role", "button"); num.tabIndex = 0;
-  const flip = () => { sec.classList.toggle("collapsed"); S.collapsed = STEPS.map((x, i) => x.classList.contains("collapsed") ? i : -1).filter(i => i >= 0); persist(); };
-  num.onclick = flip; num.onkeydown = onKey(flip);
+// Tab labels from each step's heading: its number and title (the notes are the last tab)
+const tabLabel = sec => {
+  const h = sec.querySelector("h2"), num = h.querySelector(".num");
+  const title = [...h.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim();
+  return num ? `<span class="tn">${num.textContent}</span>${esc(title)}` : esc(title);
+};
+const tabsEl = document.getElementById("tabs");
+tabsEl.innerHTML = STEPS.map((sec, j) => `<button role="tab" data-tab="${j}">${tabLabel(sec)}</button>`).join("");
+function showTab(j, scroll) {
+  j = Math.min(Math.max(+j || 0, 0), STEPS.length - 1);
+  STEPS.forEach((sec, i) => sec.classList.toggle("tabhide", i !== j));
+  tabsEl.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-selected", i === j ? "true" : "false"));
+  S.tab = j; persist();
+  if (scroll) window.scrollTo({top: 0});
+}
+tabsEl.addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) showTab(+b.dataset.tab, true); });
+// Links to a step (e.g. "go to the cart (step 5)") open its tab
+document.addEventListener("click", e => {
+  const a = e.target.closest('a[href^="#"]'); if (!a || a.getAttribute("href").length < 2) return;
+  const j = STEPS.findIndex(sec => sec.id && "#" + sec.id === a.getAttribute("href"));
+  if (j >= 0) { e.preventDefault(); showTab(j, true); }
 });
+showTab(S.tab || 0);
 SUBS.forEach(sec => {
   const h = sec.querySelector("h3"); h.setAttribute("role", "button"); h.tabIndex = 0; h.title = "Click to hide or show";
   const flip = () => { sec.classList.toggle("collapsed"); S.subCollapsed = SUBS.map((x, i) => x.classList.contains("collapsed") ? i : -1).filter(i => i >= 0); persist(); };

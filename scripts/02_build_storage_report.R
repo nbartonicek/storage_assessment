@@ -137,10 +137,19 @@ top[, k := top_i - 1L]
 # Left out of the page when there are more than FILE_LIST_MAX files (default 250,000),
 # so the page stays small enough to open; the full list beside the page covers them.
 file_max <- as.numeric(Sys.getenv("FILE_LIST_MAX", "250000"))
-files <- if (nrow(f) <= file_max)
-  list(d = I(f$d), name = I(f$fname), size = I(f$size_bytes), p = I(f$p),
-       r = I(f$r), arch = I(as.integer(f$stubbed)), e = I(match(f$ext, ext_names) - 1L),
-       o = if (has_owners) I(f$o)) else list()
+# Above FILE_LIST_MAX rows the page carries the FILE_LIST_MAX largest (kept in scan order), so the
+# cart, right-click, + and the largest-files table work for them; the smaller files are only in the
+# full list beside the page, and the page says so (meta: files_partial, files_listed, files_min_size)
+keep <- if (nrow(f) <= file_max) seq_len(nrow(f)) else sort(head(order(-f$size_bytes), file_max))
+fl <- f[keep]
+files <- if (length(keep))
+  list(d = I(fl$d), name = I(fl$fname), size = I(fl$size_bytes), p = I(fl$p),
+       r = I(fl$r), arch = I(as.integer(fl$stubbed)), e = I(match(fl$ext, ext_names) - 1L),
+       o = if (has_owners) I(fl$o)) else list()
+# The largest files point at their place in that list
+top[, k := match(top_i, keep) - 1L]
+# Files the list covers (a row can stand for several small files in the low-memory builders)
+n_listed <- if ("n" %in% names(fl)) sum(fl$n) else nrow(fl)
 
 # The full file list, always written beside the page (open it in Excel, R or zcat):
 # path, size, last change, owner, project, the rule that decided it and that rule's colour.
@@ -163,6 +172,8 @@ data <- c(list(meta = list(
   rules_version = x$rules$version, built = format(now, "%Y-%m-%d %H:%M"),
   active_months = x$rules$thresholds$active_months, n_files = nrow(f),
   project_level = project_level, has_files = length(files) > 0,
+  files_partial = length(keep) < nrow(f), files_listed = n_listed, files_listed_real = sum(fl$size_bytes),
+  files_all_real = sum(f$size_bytes), files_min_size = if (length(keep)) min(fl$size_bytes) else 0,
   n_dirs_all = n_dirs_all, n_dirs_shown = nrow(dirs), file_list = if (write_list) basename(list_file) else "")),
   page_common(x),
   list(dirs = list(name = I(dirs$name), parent = I(dirs$parent), p = I(dirs$p),   # I(): stays a list with one folder

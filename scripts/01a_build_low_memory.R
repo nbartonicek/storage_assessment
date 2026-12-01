@@ -15,7 +15,8 @@
 # Tabs as in 03_split_tabs.sh: with one folder, that folder; with several, a Total, then one per folder.
 # Writes OUT_DIR/storage_report/tabs.tsv for 05_write_index.sh, which then writes index.html.
 # Settings from the environment: REPO_FILE, REGISTER (default none), DIR_MAX, FILE_LIST_MAX,
-# LUMP_ABOVE, LUMP_MB. Metadata only: reads the scan file, never the scanned data.
+# LUMP_ABOVE, LUMP_MB, CHUNK_LINES (very large scans are read in chunks of this many lines),
+# SCAN_LINES (the scan's line count, if known). Metadata only: reads the scan file, never the scanned data.
 
 source("storage_data.R")
 
@@ -128,6 +129,63 @@ lump_small <- function(s, rules, rules_raw, mb = 1) {
   s[, n_files := 1L]
   cols <- names(s)
   rbind(s[-lump], G[, ..cols])
+}
+
+# ---- Very large scans read in chunks ------------------------------------------------------------------
+# The whole scan in R before combining small files needs memory for every line (65 million lines ran
+# out at 147 GB). Instead the scan is cut into chunks of CHUNK_LINES lines (default 5 million) in one
+# pass; each chunk is read and its small files combined (lump_small), then the chunks are joined and
+# combined rows that span chunks (same folder, file type, owner, year and archived status) merged.
+# Hard links are counted once across chunks. The result is the same as combining the whole scan at once.
+read_scan_lumped <- function(scan, rules, rules_raw, mb, chunk_lines, tmp_dir) {
+  # Cut the scan into chunk files, each with the header; tabs in names joined back as read_scan does
+  unlink(tmp_dir, recursive = TRUE); dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+  cut_cmd <- paste0("gzip -dc ", shQuote(scan), " | awk -F'\\t' -v OFS='\\t' -v n=", sprintf("%.0f", chunk_lines), " -v d=", shQuote(tmp_dir), " '",
+                    "NR==1{w=NF; h=$0; next} ",
+                    "{k=int((NR-2)/n); f=d \"/chunk_\" k \".tsv\"; if(!(k in seen)){ if(k>0) close(d \"/chunk_\" (k-1) \".tsv\"); print h > f; seen[k]=1} } ",
+                    "NF==w{print > f; next} ",
+                    "NF>w{p=$w; for(i=w+1;i<=NF;i++) p=p \" \" $i; l=\"\"; for(i=1;i<w;i++) l=l $i OFS; print l p > f; next} ",
+                    "{bad++} END{if(bad>0) printf \"%d scan lines left out\\n\", bad > \"/dev/stderr\"}'")
+  if (system(cut_cmd) != 0) stop("could not cut the scan into chunks")
+  chunks <- list.files(tmp_dir, pattern = "^chunk_[0-9]+\\.tsv$", full.names = TRUE)
+  chunks <- chunks[order(as.integer(sub("^chunk_([0-9]+)\\.tsv$", "\\1", basename(chunks))))]
+  header <- strsplit(readLines(chunks[1], n = 1), "\t", fixed = TRUE)[[1]]
+  seen_links <- numeric(); parts <- vector("list", length(chunks)); n_lines <- 0; n_out <- 0
+  for (k in seq_along(chunks)) {
+    s <- fread(chunks[k], sep = "\t", quote = "", colClasses = list(character = intersect(c("path", "owner"), header),
+               numeric = intersect(c("size_bytes", "alloc_blocks"), header)), integer64 = "double")
+    unlink(chunks[k])
+    bad <- !validUTF8(s$path)
+    if (any(bad)) s[bad, path := iconv(path, "UTF-8", "UTF-8", sub = "byte")]
+    n_lines <- n_lines + nrow(s)
+    n_out <- n_out + sum(!Reduce(`|`, lapply(folders, function(f) startsWith(s$path, paste0(sub("/+$", "", f), "/")))))
+    # A hard link seen in an earlier chunk is not counted again
+    if ("inode" %in% names(s)) {
+      s <- s[is.na(inode) | !(nlinks > 1 & inode %in% seen_links)]
+      seen_links <- c(seen_links, unique(s$inode[!is.na(s$inode) & s$nlinks > 1]))
+    }
+    parts[[k]] <- lump_small(s, rules, rules_raw, mb)
+    rm(s); invisible(gc())
+    cat(sprintf("%s chunk %d of %d: %s lines so far, %s rows kept\n", stamp(), k, length(chunks),
+                format(n_lines, big.mark = ","), format(sum(vapply(parts[seq_len(k)], nrow, 0)), big.mark = ",")))
+  }
+  s <- rbindlist(parts, use.names = TRUE); rm(parts)
+  # Combined rows from different chunks with the same folder, type, owner, year and status: merged
+  cmb <- s$inode < 0 & !is.na(s$inode)
+  if (any(cmb)) {
+    G <- s[cmb]
+    G[, `:=`(dir = dirname(path), ext = sub("^\\[[^]]*\\]", "", basename(path)),
+             year = as.integer(format(as.POSIXct(mtime_epoch, origin = "1970-01-01"), "%Y")))]
+    G <- G[, .(size_bytes = sum(size_bytes), alloc_blocks = sum(alloc_blocks), mtime_epoch = max(mtime_epoch),
+               n_files = sum(n_files)), by = .(dir, ext, owner, year, stubbed)]
+    G[, path := sprintf("%s/[%s files under %s MB]%s", dir, format(n_files, big.mark = ",", trim = TRUE), mb, ext)]
+    G[, `:=`(inode = -seq_len(.N), nlinks = 1L)]
+    cols <- names(s)
+    s <- rbind(s[!cmb], G[, ..cols])
+  }
+  attr(s, "n_lines") <- n_lines; attr(s, "n_outside") <- n_out
+  s
 }
 
 # ---- One tab: its files classified (the rest of load_classified()) ---------------------------------------
@@ -369,20 +427,26 @@ rules <- load_rules(rules_file)
 rules_raw <- yaml::read_yaml(rules_file)
 rp <- read_repo(repo_file)
 t0 <- Sys.time()
-s <- read_scan(scan)
-cat(sprintf("%s read %s files from %s\n", stamp(), format(nrow(s), big.mark = ","), basename(scan)))
-# Scan lines under none of the folders (none expected: the scan lists only them)
-n_outside_all <- sum(!Reduce(`|`, lapply(folders, function(f) startsWith(s$path, paste0(sub("/+$", "", f), "/")))))
-
-# Very large scans: small files combined, and the front page told so (lumped.txt)
 lump_above <- as.numeric(Sys.getenv("LUMP_ABOVE", "5000000"))
 lump_mb <- as.numeric(Sys.getenv("LUMP_MB", "1"))
+chunk_lines <- as.numeric(Sys.getenv("CHUNK_LINES", "5000000"))
 unlink(file.path(report_dir, "lumped.txt"))
-if (nrow(s) > lump_above) {
-  s <- lump_small(s, rules, rules_raw, lump_mb)
+# The scan's size: SCAN_LINES from run_low_memory_report.sh, else counted here (one quick pass)
+n_scan <- as.numeric(Sys.getenv("SCAN_LINES", "NA"))
+if (is.na(n_scan)) n_scan <- as.numeric(system(paste("gzip -dc", shQuote(scan), "| wc -l"), intern = TRUE)) - 1
+if (n_scan > lump_above) {
+  # Very large scans: read in chunks with small files combined as they come, and the front page told so
+  s <- read_scan_lumped(scan, rules, rules_raw, lump_mb, chunk_lines, file.path(out_dir, ".scan_chunks"))
+  n_outside_all <- attr(s, "n_outside")
+  cat(sprintf("%s read %s files from %s; %s rows after combining small files\n", stamp(),
+              format(attr(s, "n_lines"), big.mark = ","), basename(scan), format(nrow(s), big.mark = ",")))
   writeLines(sprintf("%s MB\t%s", lump_mb, format(sum(s$n_files[s$inode < 0]), big.mark = ",")), file.path(report_dir, "lumped.txt"))
   invisible(gc())
-  cat(sprintf("%s combined small files\n", stamp()))
+} else {
+  s <- read_scan(scan)
+  cat(sprintf("%s read %s files from %s\n", stamp(), format(nrow(s), big.mark = ","), basename(scan)))
+  # Scan lines under none of the folders (none expected: the scan lists only them)
+  n_outside_all <- sum(!Reduce(`|`, lapply(folders, function(f) startsWith(s$path, paste0(sub("/+$", "", f), "/")))))
 }
 
 # Each tab: classify, build the page data once, write the overview and the cart (with its file list).

@@ -259,12 +259,15 @@ From the toolkit folder, as for the other versions:
 sbatch run_low_memory_report.sh /path/to/folder1 /path/to/folder2
 ```
 
-This job scans, then submits **one** build job with the memory the whole scan needs: 10 GB per
-million files plus 4 up to 5 million files, and 2 GB per million plus 16 above that (so about 140 GB
-for 60 million files). Up to 300,000 files the pages are built in the first job. Its log says which
+This job scans, then submits **one** build job with the memory the scan needs: 10 GB per million
+files plus 4, up to 5 million files. Above that, the build reads the scan in chunks of 5 million lines
+and combines each chunk's small files (under 1 MB) as it goes, so it never holds the whole scan; the
+first job counts how many rows will be left after combining and asks for 10 GB per million of those,
+plus 15 GB for the chunks. Up to 300,000 files the pages are built in the first job. Its log says which
 build job was submitted and where its log is. To change the defaults, set them in front of `sbatch`,
-e.g. `LUMP_GB_PER_MILLION=3 sbatch run_low_memory_report.sh ...`; `LUMP_ABOVE` sets when small files
-are combined (e.g. `LUMP_ABOVE=0` to always combine them, a very large number to never).
+e.g. `GB_PER_MILLION=12 sbatch run_low_memory_report.sh ...`; `LUMP_ABOVE` sets when small files are
+combined (e.g. `LUMP_ABOVE=0` to always combine them, a very large number to never), `LUMP_MB` the
+size below which they are combined, `CHUNK_LINES` the chunk size.
 
 The report opens and is shared the same way as the tabbed version's
 ([Open it and share it](#open-it-and-share-it)).

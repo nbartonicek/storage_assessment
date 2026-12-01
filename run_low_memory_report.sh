@@ -3,7 +3,7 @@
 #SBATCH --partition=rhel_short
 #SBATCH --time=0-08:00
 #SBATCH --cpus-per-task=1
-#SBATCH --mem=4G
+#SBATCH --mem=8G
 #SBATCH -o storage_lowmem_%j.log
 #SBATCH --mail-type=FAIL
 
@@ -21,18 +21,22 @@
 set -uo pipefail
 
 # Settings for the build job. Memory: up to LUMP_ABOVE files, GB_PER_MILLION per million files plus 4;
-# above it (small files combined), LUMP_GB_PER_MILLION per million plus 16 (measured: 1.5 GB per
-# million for 2 million files). Builds up to SHORT_MAX_FILES files run on SHORT_PARTITION, bigger
+# above it, the scan is read in chunks of CHUNK_LINES lines with small files combined as they come,
+# so memory is GB_PER_MILLION per million rows LEFT after combining (counted from the scan first)
+# plus CHUNK_GB_PER_MILLION per million chunk lines plus 8. (The old rule, 2 GB per million of all
+# lines, was measured on 2 million files and ran out at 147 GB for 65 million.) Builds up to
+# SHORT_MAX_FILES files run on SHORT_PARTITION, bigger
 # ones on LONG_PARTITION. A build needing more than MAX_MEM_GB is not submitted; its command is printed.
 # Up to INLINE_MAX_FILES files, the pages are built in this job instead.
 GB_PER_MILLION="${GB_PER_MILLION:-10}"
-LUMP_ABOVE="${LUMP_ABOVE:-5000000}"; LUMP_GB_PER_MILLION="${LUMP_GB_PER_MILLION:-2}"
+LUMP_ABOVE="${LUMP_ABOVE:-5000000}"; LUMP_MB="${LUMP_MB:-1}"
+CHUNK_LINES="${CHUNK_LINES:-5000000}"; CHUNK_GB_PER_MILLION="${CHUNK_GB_PER_MILLION:-3}"
 SHORT_PARTITION="${SHORT_PARTITION:-rhel_short}"; SHORT_TIME="${SHORT_TIME:-0-08:00}"
 LONG_PARTITION="${LONG_PARTITION:-rhel_long}";   LONG_TIME="${LONG_TIME:-3-00:00:00}"
 SHORT_MAX_FILES="${SHORT_MAX_FILES:-2000000}"
 MAX_MEM_GB="${MAX_MEM_GB:-900}"
 INLINE_MAX_FILES="${INLINE_MAX_FILES:-300000}"
-export LUMP_ABOVE
+export LUMP_ABOVE LUMP_MB CHUNK_LINES
 
 # Find the toolkit: Slurm runs a copy of this script, so use the folder it was submitted from
 TOOLKIT="${SLURM_SUBMIT_DIR:-$PWD}"
@@ -126,7 +130,16 @@ scan_note() {
 # A rebuild starts from clean pages. The build: every tab in one R run, then the front page.
 REPORT_DIR="$OUT_DIR/storage_report"
 rm -rf "$REPORT_DIR"
-FILES=$(( $(gzip -dc "$SCAN" | wc -l) - 1 ))
+# The scan's size, and for very large scans the rows left once small files are combined: files of
+# LUMP_MB MB or more, FASTQ and SRA files (always kept), and one row per folder and file type for the
+# rest (owner, year and archived status split these a little further: counted with 50 % to spare)
+read -r FILES ROWS < <(gzip -dc "$SCAN" | awk -F'\t' -v mb="$LUMP_MB" 'NR == 1 { next }
+  { n++; p = $NF; f = p; sub(/^.*\//, "", f)
+    if ($1 >= mb * 1048576 || tolower(f) ~ /\.(f(ast)?q|sra)(\.(gz|bz2|xz|zst|ora))?$/) { big++; next }
+    d = p; sub(/\/[^\/]*$/, "", d); e = ""; if (match(f, /\.[A-Za-z0-9]+$/)) e = tolower(substr(f, RSTART))
+    if (!((d "\t" e) in g)) { g[d "\t" e] = 1; ng++ } }
+  END { printf "%d %d\n", n, big + ng * 1.5 }')
+export SCAN_LINES="$FILES"
 BUILD="Rscript 01a_build_low_memory.R $(printf '%q ' "$OUT_DIR" "$SCAN" "$ROOT" "${FOLDERS[@]}")&& bash 05_write_index.sh $(printf '%q' "$OUT_DIR")"
 
 # Small report: build it here
@@ -143,8 +156,9 @@ if [[ "$FILES" -le "$INLINE_MAX_FILES" ]]; then
 fi
 
 # Bigger report: one build job, with the memory the whole scan needs
-MEM=$(awk -v f="$FILES" -v g="$GB_PER_MILLION" -v la="$LUMP_ABOVE" -v lg="$LUMP_GB_PER_MILLION" 'BEGIN {
-  m = (f > la) ? f / 1e6 * lg + 16 : f / 1e6 * g + 4; m = (m == int(m)) ? m : int(m) + 1; print (m < 4 ? 4 : m) }')
+MEM=$(awk -v f="$FILES" -v r="$ROWS" -v g="$GB_PER_MILLION" -v la="$LUMP_ABOVE" -v cl="$CHUNK_LINES" -v cg="$CHUNK_GB_PER_MILLION" 'BEGIN {
+  m = (f > la) ? r / 1e6 * g + cl / 1e6 * cg + 8 : f / 1e6 * g + 4; m = (m == int(m)) ? m : int(m) + 1; print (m < 4 ? 4 : m) }')
+[[ "$FILES" -gt "$LUMP_ABOVE" ]] && echo "Very large scan: $FILES files, about $ROWS rows once small files are combined"
 if [[ "$FILES" -le "$SHORT_MAX_FILES" ]]; then P="$SHORT_PARTITION"; T="$SHORT_TIME"; else P="$LONG_PARTITION"; T="$LONG_TIME"; fi
 mkdir -p "$OUT_DIR/logs"
 ARGS=(-J storage_lowmem_build --partition="$P" --time="$T" --cpus-per-task=1 --mem="${MEM}G"

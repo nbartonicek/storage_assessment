@@ -432,7 +432,7 @@ lump_mb <- as.numeric(Sys.getenv("LUMP_MB", "1"))
 chunk_lines <- as.numeric(Sys.getenv("CHUNK_LINES", "5000000"))
 unlink(file.path(report_dir, "lumped.txt"))
 # The scan's size: SCAN_LINES from run_low_memory_report.sh, else counted here (one quick pass)
-n_scan <- as.numeric(Sys.getenv("SCAN_LINES", "NA"))
+n_scan <- suppressWarnings(as.numeric(Sys.getenv("SCAN_LINES", "")))
 if (is.na(n_scan)) n_scan <- as.numeric(system(paste("gzip -dc", shQuote(scan), "| wc -l"), intern = TRUE)) - 1
 if (n_scan > lump_above) {
   # Very large scans: read in chunks with small files combined as they come, and the front page told so

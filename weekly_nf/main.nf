@@ -8,6 +8,8 @@
 //   --storage   the storage project folder (data/, reports/)
 //   --targets   targets list: label, folder, depth, exclude, method (data/lists/weekly_targets.tsv)
 //   --people    AD snapshot: owner -> person, department (data/people/<RUN>/people.tsv)
+//   --people_db the people database (data/people_db/people.tsv): Lab/Team of each removal workbook
+//   --python    Python with openpyxl, for the workbooks
 //   --stage     scan (scans to tables, trend report and splits) or pages (pages and their index, from
 //               the scan stage's results); run_weekly.sbatch runs scan, then submits pages
 //
@@ -582,6 +584,83 @@ process PAGES_INDEX {
     """
 }
 
+// ---------- Removal workbooks, per person and per Lab/Team ----------
+
+// The owners with a removal package (from the scan stage), largest first, for the workbooks
+process WORKBOOK_LIST {
+    tag "${params.run}"
+
+    input:
+    val pages
+
+    output:
+    path 'packages.txt'
+
+    script:
+    """
+    F='${params.storage}/reports/${params.run}/remove_packages/remove_packages_by_owner.tsv'
+    [[ -f "\$F" ]] || { echo "ERROR: no removal packages for ${params.run}: \$F (scan stage step REMOVE_COMBINE)" >&2; exit 1; }
+    LC_ALL=C awk -F'\\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[\$i] = i; next } { print \$c["total_TB"] "\\t" \$c["package"] }' "\$F" \\
+      | LC_ALL=C sort -t\$'\\t' -k1,1gr | cut -f2 > packages.txt
+    echo "\$(wc -l < packages.txt | tr -d ' ') owners with a removal package"
+    """
+
+    stub:
+    """
+    printf 'stub_owner_a\\nstub_owner_b\\n' > packages.txt
+    """
+}
+
+// Removal workbooks (one Excel file per person: Summary, one sheet per kind of removal, Check first),
+// a batch of owners per task, into reports/<RUN>/remove_workbooks/ (needs the owners' pages: their
+// file lists). A batch that fails is tried once more; its failed owners are then left out.
+process WORKBOOKS {
+    tag "${packages[0]} +${packages.size() - 1}"
+    maxForks params.page_forks
+    memory '16 GB'
+    errorStrategy { task.attempt < 2 ? 'retry' : 'ignore' }
+    maxRetries 1
+
+    input:
+    val packages
+
+    output:
+    val packages
+
+    script:
+    def W = "${params.storage}/reports/${params.run}/remove_workbooks"
+    """
+    '${params.python}' '${projectDir}/bin/person_excel.py' '${params.run}' '${params.storage}' '${W}' '${W}/summary' ${packages.collect { p -> "'${p}'" }.join(' ')}
+    """
+
+    stub:
+    """
+    echo "stub: would write the removal workbooks of ${packages.join(', ')}"
+    """
+}
+
+// The workbooks per Lab/Team (people database's lab_team): a folder each with its people's workbooks
+// and an overview, and a zip of it (reports/<RUN>/remove_packages_by_lab/)
+process LAB_FOLDERS {
+    tag "${params.run}"
+
+    input:
+    val workbooks
+
+    output:
+    val 'lab_folders_done'
+
+    script:
+    """
+    '${params.python}' '${projectDir}/bin/lab_folders.py' '${params.run}' '${params.storage}' '${params.people_db}'
+    """
+
+    stub:
+    """
+    echo "stub: would write reports/${params.run}/remove_packages_by_lab/ (folders and zips)"
+    """
+}
+
 // ---------- The workflow ----------
 
 workflow {
@@ -589,7 +668,7 @@ workflow {
     // run_weekly.sbatch fills them in and says which files it used)
     if (!params.run || !(params.run ==~ /[0-9]{6}(_[A-Za-z0-9]+)?/)) error "Give --run YYMMDD (or YYMMDD_name for a test)"
     if (!(params.stage in ['scan', 'pages'])) error "Give --stage scan or --stage pages, got: ${params.stage}"
-    ['storage', 'targets', 'people'].each { k ->
+    ['storage', 'targets', 'people', 'people_db', 'python'].each { k ->
         if (!params[k]) error "Give --${k}"
         if (!file(params[k]).exists()) error "--${k} not found: ${params[k]}"
     }
@@ -661,5 +740,11 @@ workflow PAGES_STAGE {
     plans = PLAN_PAGES(channel.of('owner', 'lab'))
     pages = plans.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1] as int, r[2] as int, r[3], r[4]) }
     built = BUILD_PAGE(pages)
-    PAGES_INDEX(built.collect().ifEmpty([]).map { x -> x.size() })
+    done = built.collect().ifEmpty([]).map { x -> x.size() }
+    PAGES_INDEX(done)
+
+    // Removal workbooks once the pages are built (they read the owners' file lists), in batches, then
+    // collated per Lab/Team
+    batches = WORKBOOK_LIST(done).splitText().map { x -> x.trim() }.filter { x -> x }.buffer(size: params.workbook_batch, remainder: true)
+    LAB_FOLDERS(WORKBOOKS(batches).collect().ifEmpty([]).map { x -> x.size() })
 }

@@ -22,6 +22,10 @@
 # Settings after the run name (all optional):
 #   TARGETS=file   targets list (default ../../data/lists/weekly_targets.tsv)
 #   PEOPLE=file    AD snapshot (default: the newest data/people/<RUN>/people.tsv)
+#   PEOPLE_DB=file people database for the Lab/Team of each removal workbook (default
+#                  data/people_db/people.tsv; build it on the cluster with scripts/people_db/people_db.py)
+#   PYTHON=python  Python with openpyxl for the removal workbooks (default: python3 on the PATH; if
+#                  another python3 comes first, e.g. ColabFold's, give r_env's by its full path)
 #   STAGE=pages    only the pages stage (the scan stage of this run must have finished)
 #   STAGE=scan     only the scan stage (the pages stage is not submitted after it)
 #   STUB=1         dry run: every step only says what it would do; nothing is scanned or written
@@ -44,13 +48,16 @@ STORAGE="$(cd ../.. && pwd)"
 RUN="${1:-$(date +%y%m%d)}"; [[ $# -gt 0 ]] && shift
 if [[ ! "$RUN" =~ ^[0-9]{6}(_[A-Za-z0-9]+)?$ ]]; then echo "ERROR: run must be YYMMDD or YYMMDD_name, got: $RUN" >&2; exit 1; fi
 TARGETS="$STORAGE/data/lists/weekly_targets.tsv"; PEOPLE=""; STUB=0; STAGE=""
+PEOPLE_DB="$STORAGE/data/people_db/people.tsv"; PYTHON=""
 for A in "$@"; do
   case "$A" in
     TARGETS=*) TARGETS="$(cd "$(dirname "${A#TARGETS=}")" && pwd)/$(basename "${A#TARGETS=}")" ;;
     PEOPLE=*) PEOPLE="$(cd "$(dirname "${A#PEOPLE=}")" && pwd)/$(basename "${A#PEOPLE=}")" ;;
     STUB=1) STUB=1 ;;
     STAGE=scan|STAGE=pages) STAGE="${A#STAGE=}" ;;
-    *) echo "ERROR: unknown setting: $A (TARGETS=, PEOPLE=, STAGE=scan|pages or STUB=1)" >&2; exit 1 ;;
+    PEOPLE_DB=*) PEOPLE_DB="$(cd "$(dirname "${A#PEOPLE_DB=}")" && pwd)/$(basename "${A#PEOPLE_DB=}")" ;;
+    PYTHON=*) PYTHON="${A#PYTHON=}" ;;
+    *) echo "ERROR: unknown setting: $A (TARGETS=, PEOPLE=, PEOPLE_DB=, PYTHON=, STAGE=scan|pages or STUB=1)" >&2; exit 1 ;;
   esac
 done
 
@@ -59,7 +66,7 @@ done
 if [[ -z "$PEOPLE" ]]; then
   PEOPLE="$(ls -d "$STORAGE"/data/people/*/people.tsv 2> /dev/null | sort | tail -1)"
 fi
-for f in "$TARGETS" "$PEOPLE"; do [[ -n "$f" && -f "$f" ]] || { echo "ERROR: not found: ${f:-AD snapshot (data/people/<RUN>/people.tsv)}" >&2; exit 1; }; done
+for f in "$TARGETS" "$PEOPLE" "$PEOPLE_DB"; do [[ -n "$f" && -f "$f" ]] || { echo "ERROR: not found: ${f:-AD snapshot (data/people/<RUN>/people.tsv)}" >&2; exit 1; }; done
 
 # Everything the steps need, checked before anything starts: Nextflow, R with its packages and pandoc
 # (for the report), Python, and sudo for ls and stat (the locked folders). No fallbacks: a missing piece
@@ -69,6 +76,10 @@ module load nextflow 2> /dev/null || { echo "ERROR: module load nextflow failed"
 command -v nextflow > /dev/null || { echo "ERROR: nextflow not found after module load nextflow" >&2; exit 1; }
 command -v Rscript > /dev/null || { echo "ERROR: Rscript not found: activate r_env, then submit again" >&2; exit 1; }
 command -v python3 > /dev/null || { echo "ERROR: python3 not found: activate r_env, then submit again" >&2; exit 1; }
+# The workbooks' Python (full path, so the jobs use the same one), with openpyxl
+PYTHON="$(command -v "${PYTHON:-python3}")" || { echo "ERROR: PYTHON not found: ${PYTHON:-python3}" >&2; exit 1; }
+"$PYTHON" -c 'import openpyxl' 2> /dev/null \
+  || { echo "ERROR: $PYTHON has no openpyxl (the removal workbooks need it): give PYTHON=<r_env's python3, full path>" >&2; exit 1; }
 # The splits keep one output pipe per owner open, which needs GNU awk (as the full scan's splits did)
 awk --version 2> /dev/null | grep -q 'GNU Awk' || { echo "ERROR: the splits need GNU awk (awk --version)" >&2; exit 1; }
 Rscript -e 'for (p in c("data.table", "ggplot2", "knitr", "rmarkdown", "yaml", "dplyr", "readr", "DT", "htmltools")) if (!requireNamespace(p, quietly = TRUE)) stop("R package missing: ", p);
@@ -86,6 +97,8 @@ echo "Run $RUN on $(hostname), $(date '+%Y-%m-%d %H:%M')"
 echo "  pipeline: $PIPE ($(git -C "$PIPE" rev-parse --short HEAD 2> /dev/null || echo 'not in git'))"
 echo "  targets:  $TARGETS"
 echo "  people:   $PEOPLE"
+echo "  people database: $PEOPLE_DB"
+echo "  python:   $PYTHON"
 [[ $STUB -eq 1 ]] && echo "  STUB: dry run, nothing is scanned"
 
 # Run one stage of the pipeline from its launch folder: on Slurm for real, on this node for a stub run
@@ -95,7 +108,7 @@ run_stage() {  # stage
   echo "Stage $1: $(date '+%Y-%m-%d %H:%M')"
   ( cd "$NFW/$1" && nextflow -log "$LOGS/nextflow_$1.log" run "$PIPE/main.nf" -profile "$PROFILE" -w "$NFW/work" -resume ${EXTRA[@]+"${EXTRA[@]}"} \
       -with-report "$LOGS/report_$1.html" -with-timeline "$LOGS/timeline_$1.html" -with-trace "$LOGS/trace_$1.tsv" \
-      --run "$RUN" --stage "$1" --storage "$STORAGE" --targets "$TARGETS" --people "$PEOPLE" )
+      --run "$RUN" --stage "$1" --storage "$STORAGE" --targets "$TARGETS" --people "$PEOPLE" --people_db "$PEOPLE_DB" --python "$PYTHON" )
   local RC=$?
   echo "Stage $1 finished $(date '+%Y-%m-%d %H:%M') with exit code $RC"
   return $RC
@@ -119,6 +132,6 @@ run_stage scan; RC=$?
 echo "Report: $STORAGE/reports/weekly/storage_weekly_$RUN.html"
 [[ "$STAGE" == scan ]] && exit 0
 cd "$PIPE" || exit 1
-J=$(sbatch --parsable -J weekly_nf_pages run_weekly.sbatch "$RUN" TARGETS="$TARGETS" PEOPLE="$PEOPLE" STAGE=pages) \
+J=$(sbatch --parsable -J weekly_nf_pages run_weekly.sbatch "$RUN" TARGETS="$TARGETS" PEOPLE="$PEOPLE" PEOPLE_DB="$PEOPLE_DB" PYTHON="$PYTHON" STAGE=pages) \
   || { echo "ERROR: could not submit the pages stage; submit it with: sbatch run_weekly.sbatch $RUN STAGE=pages" >&2; exit 1; }
 echo "Pages stage submitted as job $J (log data/scans/logs/weekly_nf_$J.log)"

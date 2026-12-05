@@ -41,14 +41,15 @@ Before the first real run, two checks:
 
 Settings after the run name: `TARGETS=` (default `data/lists/weekly_targets.tsv`), `PEOPLE=` (default:
 the newest AD snapshot, `data/people/<RUN>/people.tsv`), `STUB=1`. Load and limits are in
-`nextflow.config` (`throttle` = folder scans at once, 4 as in the full scan).
+`nextflow.config` (`throttle` = folder scans at once, 6; `long_throttle` = scans of `long_folders` at
+once, 2, in their own lane); `THROTTLE=` and `LONG_THROTTLE=` change them for one run.
 
 ## What it does
 
 | Step | Process | Per | From the full scan |
 |---|---|---|---|
 | 1 | `LIST_TARGET`: list a target's folders, fix the lists for the run | target | `01_scan_jobs.sh` listing |
-| 2 | `SCAN_UNIT`: scan one folder (find, or sudo ls), at most 4 at once | folder | `01a` + `01b` |
+| 2 | `SCAN_UNIT`: scan one folder (find, or sudo ls), at most `throttle` (6) at once; `SCAN_LONG`: the same for `long_folders`, on rhel_long, at most `long_throttle` (2) at once | folder | `01a` + `01b` |
 | 3 | `SCAN_OTHER`: loose files and odd-named folders | target | `01c` |
 | 4 | `SCAN_WHOLE`: a target locked to you, one sudo ls pass | target | `02a` |
 | 5 | `RECALL_CHECK`: re-stat archived files, to show nothing was recalled | run | `03` |

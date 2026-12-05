@@ -52,15 +52,14 @@ process LIST_TARGET {
 }
 
 // Scan one folder (person, project, team) with find, or with sudo ls when it is locked to you. At most
-// params.throttle run at once, as in the full scan, to keep the load on the file system down.
-// Folders known to take more than 8 h (params.long_folders) go to the long partition at once; any
-// other folder goes there on its second try (in run 261129 a first try of /pipeline/Archives ran
-// 8 h on rhel_short for nothing).
+// params.throttle run at once, to keep the load on the file system down. A folder goes to the long
+// partition on its second try. Folders known to take more than 8 h (params.long_folders) are scanned
+// by SCAN_LONG instead, so they never hold these slots.
 process SCAN_UNIT {
     tag "${label}/${group}/${unit}"
     maxForks params.throttle
-    queue { task.attempt > 1 || folder in params.long_folders.tokenize(',')*.trim() ? 'rhel_long' : 'rhel_short' }
-    time { task.attempt > 1 || folder in params.long_folders.tokenize(',')*.trim() ? '3d' : '8h' }
+    queue { task.attempt > 1 ? 'rhel_long' : 'rhel_short' }
+    time { task.attempt > 1 ? '3d' : '8h' }
 
     input:
     tuple val(label), val(group), val(unit), val(grel), val(folder), val(sudo)
@@ -77,6 +76,33 @@ process SCAN_UNIT {
     stub:
     """
     echo "stub: would scan ${folder} (sudo ${sudo}) into ${grel}/people/${unit}"
+    """
+}
+
+// The same scan for the folders known to take more than 8 h (params.long_folders): straight to the
+// long partition (in run 261129 a first try of /pipeline/Archives ran 8 h on rhel_short for nothing),
+// at most params.long_throttle at once, in a lane of their own so the other folders keep their slots
+process SCAN_LONG {
+    tag "${label}/${group}/${unit}"
+    maxForks params.long_throttle
+    queue 'rhel_long'
+    time '3d'
+
+    input:
+    tuple val(label), val(group), val(unit), val(grel), val(folder), val(sudo)
+
+    output:
+    val label
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/scan_unit.sh' '${grel}' '${unit}' '${folder}' '${sudo}'
+    """
+
+    stub:
+    """
+    echo "stub: would scan ${folder} (sudo ${sudo}) into ${grel}/people/${unit} (long lane)"
     """
 }
 
@@ -782,7 +808,13 @@ workflow SCAN_STAGE {
     // Targets you can list are scanned folder by folder; locked ones in one sudo ls pass
     listed = LIST_TARGET(targets.filter { t -> t[4] != 'sudo_whole' })
     units = listed.units.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1], r[2], r[3], r[4], r[5]) }
-    unit_done = SCAN_UNIT(units)
+    // Known slow folders (params.long_folders) in their own lane, the rest in the ordinary one
+    slow_folders = params.long_folders.tokenize(',')*.trim()
+    lanes = units.branch { u ->
+        slow: u[4] in slow_folders
+        usual: true
+    }
+    unit_done = SCAN_UNIT(lanes.usual).mix(SCAN_LONG(lanes.slow))
     other_done = SCAN_OTHER(listed.other)
     whole_done = SCAN_WHOLE(targets.filter { t -> t[4] == 'sudo_whole' }.map { t -> tuple(t[0], t[1]) })
 

@@ -28,6 +28,8 @@
 #                  another python3 comes first, e.g. ColabFold's, give r_env's by its full path)
 #   STAGE=pages    only the pages stage (the scan stage of this run must have finished)
 #   STAGE=scan     only the scan stage (the pages stage is not submitted after it)
+#   THROTTLE=n     folder scans at once (default: throttle in nextflow.config)
+#   LONG_THROTTLE=n  scans of the known slow folders (long_folders) at once, on top of THROTTLE
 #   STUB=1         dry run: every step only says what it would do; nothing is scanned or written
 #                  outside data/nf_work (runs both stages on this node, no Slurm jobs)
 # A run that stopped (time limit, node failure, a fix in between) carries on where it was when the same
@@ -48,7 +50,7 @@ STORAGE="$(cd ../.. && pwd)"
 RUN="${1:-$(date +%y%m%d)}"; [[ $# -gt 0 ]] && shift
 if [[ ! "$RUN" =~ ^[0-9]{6}(_[A-Za-z0-9]+)?$ ]]; then echo "ERROR: run must be YYMMDD or YYMMDD_name, got: $RUN" >&2; exit 1; fi
 TARGETS="$STORAGE/data/lists/weekly_targets.tsv"; PEOPLE=""; STUB=0; STAGE=""
-PEOPLE_DB="$STORAGE/data/people_db/people.tsv"; PYTHON=""
+PEOPLE_DB="$STORAGE/data/people_db/people.tsv"; PYTHON=""; LIMITS=()
 for A in "$@"; do
   case "$A" in
     TARGETS=*) TARGETS="$(cd "$(dirname "${A#TARGETS=}")" && pwd)/$(basename "${A#TARGETS=}")" ;;
@@ -57,7 +59,11 @@ for A in "$@"; do
     STAGE=scan|STAGE=pages) STAGE="${A#STAGE=}" ;;
     PEOPLE_DB=*) PEOPLE_DB="$(cd "$(dirname "${A#PEOPLE_DB=}")" && pwd)/$(basename "${A#PEOPLE_DB=}")" ;;
     PYTHON=*) PYTHON="${A#PYTHON=}" ;;
-    *) echo "ERROR: unknown setting: $A (TARGETS=, PEOPLE=, PEOPLE_DB=, PYTHON=, STAGE=scan|pages or STUB=1)" >&2; exit 1 ;;
+    # scan limits: a whole number of 1 or more, handed to Nextflow as --throttle / --long_throttle
+    THROTTLE=*|LONG_THROTTLE=*)
+      [[ "${A#*=}" =~ ^[1-9][0-9]*$ ]] || { echo "ERROR: $A: needs a whole number of 1 or more" >&2; exit 1; }
+      K="${A%%=*}"; LIMITS+=(--"$(tr 'A-Z' 'a-z' <<< "$K")" "${A#*=}") ;;
+    *) echo "ERROR: unknown setting: $A (TARGETS=, PEOPLE=, PEOPLE_DB=, PYTHON=, THROTTLE=, LONG_THROTTLE=, STAGE=scan|pages or STUB=1)" >&2; exit 1 ;;
   esac
 done
 
@@ -108,7 +114,7 @@ run_stage() {  # stage
   echo "Stage $1: $(date '+%Y-%m-%d %H:%M')"
   ( cd "$NFW/$1" && nextflow -log "$LOGS/nextflow_$1.log" run "$PIPE/main.nf" -profile "$PROFILE" -w "$NFW/work" -resume ${EXTRA[@]+"${EXTRA[@]}"} \
       -with-report "$LOGS/report_$1.html" -with-timeline "$LOGS/timeline_$1.html" -with-trace "$LOGS/trace_$1.tsv" \
-      --run "$RUN" --stage "$1" --storage "$STORAGE" --targets "$TARGETS" --people "$PEOPLE" --people_db "$PEOPLE_DB" --python "$PYTHON" )
+      --run "$RUN" --stage "$1" --storage "$STORAGE" --targets "$TARGETS" --people "$PEOPLE" --people_db "$PEOPLE_DB" --python "$PYTHON" ${LIMITS[@]+"${LIMITS[@]}"} )
   local RC=$?
   echo "Stage $1 finished $(date '+%Y-%m-%d %H:%M') with exit code $RC"
   return $RC

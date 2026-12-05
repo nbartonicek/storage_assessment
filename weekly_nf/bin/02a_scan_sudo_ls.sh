@@ -110,11 +110,12 @@ STAMP="$(date +%Y-%m-%d)"; STARTED="$(date '+%Y-%m-%d %H:%M')"
 plain() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 
 # 1. One pass over the whole target as root, converted and compressed by you as it streams.
-# The converter also writes the folders and links down to DEPTH, for the job lists.
+# The converter also writes the folders and links down to DEPTH, for the job lists, and the links ls
+# could not read (unreadable_links.txt; recorded as not scanned in step 2, never a failure).
 echo "$(date '+%H:%M') scanning $ROOT with sudo ls (this is the long part)"
-: > "$WORK/entries.list0"
+: > "$WORK/entries.list0"; : > "$WORK/unreadable_links.txt"
 root_ls "$ROOT" 2> "$WORK/errors.log" \
-  | LC_ALL=C awk -v ROOT="$ROOT" -v DEPTH="$DEPTH" -v ENTRIES="$WORK/entries.list0" -f "$CONVERT" 2> "$WORK/convert_errors.log" \
+  | LC_ALL=C awk -v ROOT="$ROOT" -v DEPTH="$DEPTH" -v ENTRIES="$WORK/entries.list0" -v UNREADABLE="$WORK/unreadable_links.txt" -f "$CONVERT" 2> "$WORK/convert_errors.log" \
   | gzip > "$WORK/full_scan.tsv.gz"
 RC=("${PIPESTATUS[@]}")
 if grep -q '^sudo:' "$WORK/errors.log"; then echo "ERROR: sudo did not run ls (see $WORK/errors.log); nothing moved into place" >&2; exit 1; fi
@@ -125,6 +126,9 @@ echo "$(date '+%H:%M') ls finished (exit ${RC[0]}: 0 fine, 1 or 2 usually means 
 # 2. Sort the entries the same way 01_scan_jobs.sh does: plain-named folders are groups (depth 2)
 # or units; links and odd names are written down. Files directly in a folder go to _other.
 printf 'path\treason\n' > "$WORK/not_scanned.tsv"
+# Links ls could not read (step 1): not followed, as every link
+while IFS= read -r P; do printf '%s\tunreadable entry (a link ls could not read), not followed\n' "$P" >> "$WORK/not_scanned.tsv"; done < "$WORK/unreadable_links.txt"
+[[ -s "$WORK/unreadable_links.txt" ]] && echo "$(date '+%H:%M') $(wc -l < "$WORK/unreadable_links.txt" | tr -d ' ') link(s) ls could not read, recorded as not scanned"
 : > "$WORK/groups.list"; : > "$WORK/units.tsv"
 [[ "$DEPTH" == 1 ]] && echo . > "$WORK/groups.list"
 while IFS=$'\t' read -r -d '' Y P; do

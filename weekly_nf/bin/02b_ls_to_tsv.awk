@@ -6,6 +6,10 @@
 # Variables: ROOT (the folder given to ls), DEPTH (1 or 2), ENTRIES (file for the folder list:
 # "type<TAB>path below ROOT" NUL-separated, for folders and links down to DEPTH).
 # Lines it cannot read are counted and shown on stderr; a non-zero count stops 02a.
+# Except a link ls itself could not read (every detail "?", type "l?????????", as for a broken link on
+# /dawson_mediaflux in runs 261118 and 261129): links are never followed or counted, so nothing is
+# missing; its path goes to the file UNREADABLE (one per line) if given, else to stderr, and it does not
+# count as unreadable. (Added for weekly_nf; before, 02a stopped on it and the scan was finished by hand.)
 #
 # What ls prints, per folder: a header line "<path>:", a line "total N", then one line per entry
 #   <inode> <allocated bytes> <mode> <links> <owner> <size> <mtime epoch> <name>
@@ -50,6 +54,14 @@ header_next && /:$/ { dir = dec(substr($0, 1, length($0) - 1)); header_next = 0;
 
 # Folder size line
 /^total [0-9]+$/ { next }
+
+# A link ls could not read: "?" for inode, size, links, owner, size and time, then the name
+/^ *\? +\? +l\?+ +\? +\? +\? +\? / {
+  name = $0; sub(/^ *\? +\? +l\?+ +\? +\? +\? +\? /, "", name)
+  if (UNREADABLE != "") print dir "/" dec(name) > UNREADABLE
+  else print "02b: link ls could not read, not followed: " dir "/" dec(name) > "/dev/stderr"
+  next
+}
 
 # An entry line. Fields up to the time are split on spaces; the rest of the line is the name.
 {

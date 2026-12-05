@@ -8,6 +8,8 @@
 //   --storage   the storage project folder (data/, reports/)
 //   --targets   targets list: label, folder, depth, exclude, method (data/lists/weekly_targets.tsv)
 //   --people    AD snapshot: owner -> person, department (data/people/<RUN>/people.tsv)
+//   --stage     scan (scans to tables, trend report and splits) or pages (pages and their index, from
+//               the scan stage's results); run_weekly.sbatch runs scan, then submits pages
 //
 // Results go where the full scan put them, so every existing page and tool keeps working:
 //   data/scans/<RUN>/<target>/...        scans, one per folder, with status.tsv
@@ -379,11 +381,24 @@ workflow {
     // Every parameter the run needs, checked before anything starts (no defaults guessed here:
     // run_weekly.sbatch fills them in and says which files it used)
     if (!params.run || !(params.run ==~ /[0-9]{6}(_[A-Za-z0-9]+)?/)) error "Give --run YYMMDD (or YYMMDD_name for a test)"
+    if (!(params.stage in ['scan', 'pages'])) error "Give --stage scan or --stage pages, got: ${params.stage}"
     ['storage', 'targets', 'people'].each { k ->
         if (!params[k]) error "Give --${k}"
         if (!file(params[k]).exists()) error "--${k} not found: ${params[k]}"
     }
 
+    // The run comes in two stages, each its own Slurm job with its own time limit (run 261129 ran out
+    // of its 3 days in the pages): scan (scans to tables, report and splits), then pages
+    if (params.stage == 'scan') {
+        SCAN_STAGE()
+    } else {
+        PAGES_STAGE()
+    }
+}
+
+// ---------- Stage 1: scans, tables, Labs/Teams, tally, trend report, splits ----------
+
+workflow SCAN_STAGE {
     // Targets list: label, folder, depth, exclude (may be empty), method; comments and the header skipped
     targets = channel.fromPath(params.targets)
         .splitCsv(sep: '\t')
@@ -408,11 +423,23 @@ workflow {
     tally = TALLY(labs)
     TRENDS(tally, recall)
 
-    // Pages: split by owner (beside the tables), then by Lab/Team (needs the lab step); plan each kind
-    // once its split is ready; build every page; then the index once all pages are done
+    // The splits the pages are built from: by owner (beside the tables), then by Lab/Team (needs the
+    // lab step)
     owners_split = SPLIT_OWNERS(scanned)
-    labs_split = SPLIT_LABS(owners_split, labs)
-    plans = PLAN_PAGES(owners_split.map { x -> 'owner' }.mix(labs_split.map { x -> 'lab' }))
+    SPLIT_LABS(owners_split, labs)
+}
+
+// ---------- Stage 2: owner and Lab/Team pages, and their index ----------
+
+workflow PAGES_STAGE {
+    // Stage 1 of this run must have finished: its splits and lab tables are what the pages read
+    def need = ["data/by_owner/${params.run}/owners.tsv", "data/by_lab/${params.run}/labs.tsv",
+                "reports/${params.run}/people_by_lab/tables/people_totals.tsv"]
+    // (a stub run makes none of them, so it doesn't check)
+    if (!workflow.stubRun) need.each { f -> if (!file("${params.storage}/${f}").exists()) error "Stage scan of run ${params.run} has not finished: ${f} not found" }
+
+    // Plan each kind, build every page, then the index once all pages are done
+    plans = PLAN_PAGES(channel.of('owner', 'lab'))
     pages = plans.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1] as int, r[2] as int, r[3], r[4]) }
     built = BUILD_PAGE(pages)
     PAGES_INDEX(built.collect().ifEmpty([]).map { x -> x.size() })

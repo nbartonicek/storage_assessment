@@ -51,9 +51,14 @@ process LIST_TARGET {
 
 // Scan one folder (person, project, team) with find, or with sudo ls when it is locked to you. At most
 // params.throttle run at once, as in the full scan, to keep the load on the file system down.
+// Folders known to take more than 8 h (params.long_folders) go to the long partition at once; any
+// other folder goes there on its second try (in run 261129 a first try of /pipeline/Archives ran
+// 8 h on rhel_short for nothing).
 process SCAN_UNIT {
     tag "${label}/${group}/${unit}"
     maxForks params.throttle
+    queue { task.attempt > 1 || folder in params.long_folders.tokenize(',')*.trim() ? 'rhel_long' : 'rhel_short' }
+    time { task.attempt > 1 || folder in params.long_folders.tokenize(',')*.trim() ? '3d' : '8h' }
 
     input:
     tuple val(label), val(group), val(unit), val(grel), val(folder), val(sudo)
@@ -320,14 +325,16 @@ process PLAN_PAGES {
 }
 
 // One person's or Lab/Team's pages: Total and one tab per volume, overview and cart (v2: one R run).
-// Memory as planned; one that runs out gets one more try with twice the memory, then is left
-// (build_error.txt in its folder) and the rest carry on. Big ones go to the long partition.
+// Memory as planned; one that fails gets one more try with twice the memory, then is left
+// (build_error.txt in its folder) and the rest carry on. The long partition takes pages over 64 GB,
+// pages over params.long_page_files files (in run 261129 the 21 M-file Bowtell lab page needed 12 h)
+// and every second try (a first try may have run out of time).
 process BUILD_PAGE {
     tag "${kind} ${name}"
     maxForks params.page_forks
     memory { "${mem * task.attempt} GB" }
-    queue { mem * task.attempt > 64 ? 'rhel_long' : 'rhel_short' }
-    time { mem * task.attempt > 64 ? '3d' : '8h' }
+    queue { mem * task.attempt > 64 || (files as long) > params.long_page_files || task.attempt > 1 ? 'rhel_long' : 'rhel_short' }
+    time { mem * task.attempt > 64 || (files as long) > params.long_page_files || task.attempt > 1 ? '3d' : '8h' }
     errorStrategy { task.attempt < 2 ? 'retry' : 'ignore' }
     maxRetries 1
 

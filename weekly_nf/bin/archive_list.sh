@@ -28,6 +28,8 @@ OUT_DIR="$STORAGE/data/repository"
 LIST="$OUT_DIR/repo_fastqs_archive_$RUN.tsv.gz"
 for f in "$DB" "$AREAS"; do [[ -f "$f" ]] || { echo "ERROR: not found: $f" >&2; exit 1; }; done
 command -v Rscript > /dev/null || { echo "ERROR: load R first (mamba activate r_env)" >&2; exit 1; }
+# The output folder (exists in the storage folder; made here for a new or test storage folder)
+mkdir -p "$OUT_DIR" || exit 1
 
 # The FASTQ under an archive area, in the columns of the repository list (03a). The database has no
 # allocated blocks, which the hashing doesn't use, so that column is left empty. Counted per area.

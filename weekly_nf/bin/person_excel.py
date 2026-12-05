@@ -59,7 +59,10 @@ for o in os.listdir(pk):
 def build(owner):
     rows = list(csv.DictReader(open(os.path.join(pk, owner, "files_to_remove.csv"), newline="")))
     account = accounts[owner]
-    name = next((l.split(" - ", 1)[1].split(" (", 1)[1].rstrip(")\n") for l in open(os.path.join(pk, owner, "README.txt")) if " - " in l), owner)
+    # The person's name from the README's first line "... - account (Name)"; an account with no name
+    # there (root, service accounts) keeps the account (the original failed on those)
+    m = re.match(r".* - .*? \((.*)\)\s*$", open(os.path.join(pk, owner, "README.txt")).readline())
+    name = m.group(1) if m else owner
 
     # Folders holding a later (recalibrated) BAM, from the person's full file list: a duplicate-marked BAM
     # there is superseded; elsewhere it is the final BAM

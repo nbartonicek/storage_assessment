@@ -104,3 +104,23 @@ folder shows as not done in the report (Table 2), as in the full scan.
   that fails gets one more try with twice the memory, then is left with `build_error.txt` in its folder.
 - The report names Labs and Teams (internal). Not yet in the pipeline: the copies, tape-share and
   removal-package steps.
+
+## Changes of 5 Dec 2026
+
+- **Two stages**, each its own Slurm job with 3 days: `scan` (scans to tables, trend report, splits,
+  FASTQ database, archive list, copies, estimator page, removal packages), then `pages` (pages, index,
+  removal workbooks, per-Lab/Team folders). `sbatch run_weekly.sbatch` runs scan and submits pages;
+  `STAGE=pages` or `STAGE=scan` runs one. Launch folders `data/nf_work/scan`, `data/nf_work/pages`.
+- **rhel_long at once** for `long_folders` (`/pipeline/Archives`), pages over `long_page_files` (15 M),
+  and every second try.
+- **split_deeper** column in the targets list: `pathology` scans `NGS` folder by folder.
+- **Mediaflux**: links `ls` can't read go to `not_scanned.tsv` instead of stopping the scan.
+- **awk** runs with `LC_ALL=C` throughout `bin/`.
+- **Very large pages**: splits over 5 M files are read in pieces (`read_scan_chunked`, same rows);
+  pages over `tab_page_files` (40 M) are built a tab at a time, then their index.
+- **Removal workbooks**: every owner with a package gets `reports/<RUN>/remove_workbooks/<Name>_removals_<RUN>.xlsx`;
+  `reports/<RUN>/remove_packages_by_lab/<lab>/` holds each Lab/Team's workbooks (people database `lab_team`;
+  `no_lab_team`, `not_in_people_db`) with `<lab>_overview_<RUN>.tsv`, plus `<lab>.zip` and `labs_<RUN>.tsv`.
+  Settings `PEOPLE_DB=` (default `data/people_db/people.tsv`) and `PYTHON=` (needs openpyxl).
+- Fixed in the copies step (`bin/copies.sh`): `resume/` pieces are no longer read twice (they made files
+  look like copies of themselves). The live `scripts/estimator_v2/01_copies.sbatch` still has this bug.

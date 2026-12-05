@@ -1,0 +1,686 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HPC Storage Assessment</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: controls on the left, a sticky proportion bar on the right; the category table spans the width below */
+:root {
+  --bg: #f3f5f6; --panel: #ffffff; --fg: #1b2428; --muted: #5c6b72; --line: #d9e0e3;
+  --accent: #1f6f8b; --accent-soft: #d6e8ef;
+  --green: #2f8a4c; --amber: #c08a12; --red: #b8402f; --track: #e4e9eb;
+  --k1: #1f6f8b; --k2: #4f9d8a; --k3: #8aa84a; --k4: #c08a12; --k5: #9a6fb0; --k6: #a7b2b7; --k7: #5b6fa8;
+  --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12191c; --panel: #1a2327; --fg: #e3eaed; --muted: #95a5ac; --line: #2c393e;
+  --accent: #5fb3d1; --accent-soft: #1f3a45; --green: #5cbf7a; --amber: #e0b04a; --red: #e07a68; --track: #26333a;
+  --k1: #5fb3d1; --k2: #6fc2ad; --k3: #a9c56a; --k4: #e0b04a; --k5: #b994cc; --k6: #66757c; --k7: #8fa2e0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12191c; --panel: #1a2327; --fg: #e3eaed; --muted: #95a5ac; --line: #2c393e;
+  --accent: #5fb3d1; --accent-soft: #1f3a45; --green: #5cbf7a; --amber: #e0b04a; --red: #e07a68; --track: #26333a;
+  --k1: #5fb3d1; --k2: #6fc2ad; --k3: #a9c56a; --k4: #e0b04a; --k5: #b994cc; --k6: #66757c; --k7: #8fa2e0; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; line-height: 1.5; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 20px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: .01em; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.lede { color: var(--muted); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px; display: grid; gap: 14px; min-width: 0; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 20px; align-items: start; }
+.result { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+@media (max-width: 860px) { .main { grid-template-columns: minmax(0, 1fr); } .result { position: static; order: -1; } }
+.controls { display: grid; gap: 16px; }
+.ctl { display: grid; gap: 6px; }
+.ctl label, .lab { font-weight: 600; font-size: 13px; }
+.hint { color: var(--muted); font-size: 12.5px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; padding: 6px 11px; border: 0; background: var(--panel); color: var(--fg); cursor: pointer; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--panel); }
+.seg button:focus-visible, input:focus-visible, select:focus-visible, .preset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.slide { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 10px; align-items: center; }
+.slide output { font-family: var(--mono); text-align: right; font-size: 13px; }
+select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); max-width: 100%; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.preset { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; }
+.preset:hover { background: var(--accent-soft); }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 560px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+.overview { display: grid; gap: 12px; }
+.topbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.filt { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.filt select { max-width: 300px; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.tabs button { font: inherit; font-family: var(--display); font-size: 17px; font-weight: 600; padding: 8px 14px; border: 0; border-bottom: 3px solid transparent;
+  background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tabs button .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--track); color: var(--fg); font-size: 13px; margin-right: 6px; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.tabs button[aria-selected="true"] .n { background: var(--accent); color: var(--panel); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabpanel { display: grid; gap: 20px; }
+.tabpanel[hidden] { display: none; }
+.big-h { font-size: 28px; }
+.wf { display: grid; gap: 10px; }
+.wf .s { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr) 150px; gap: 12px; align-items: center; font-size: 13.5px; }
+.wf .s .t { position: relative; height: 22px; background: var(--track); border-radius: 3px; }
+.wf .s .t b { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--red); opacity: .75; }
+.wf .s.total .t b { background: var(--muted); opacity: .6; }
+.wf .s.final .t b { background: var(--green); opacity: 1; }
+.wf .s.top .t b { opacity: 1; }
+.wf .s.top .name { font-weight: 700; }
+.wf .v { font-family: var(--mono); font-size: 12.5px; text-align: right; }
+.wf .sub2 { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.wf-lead { font-size: 16px; max-width: 75ch; }
+@media (max-width: 640px) { .wf .s { grid-template-columns: minmax(0, 1fr) 110px; } .wf .s .t { grid-column: 1 / -1; grid-row: 2; } }
+
+.ov-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ov-total { font-family: var(--display); font-size: 24px; font-weight: 600; }
+.tmap { position: relative; width: 100%; overflow: hidden; border-radius: 4px; }
+.tm { position: absolute; box-sizing: border-box; border: 1px solid var(--panel); overflow: hidden; padding: 3px 5px;
+      color: #fff; font-size: 12px; line-height: 1.2; text-shadow: 0 1px 2px rgba(0,0,0,.45); }
+.tm.sm { font-size: 10.5px; padding: 2px 3px; }
+.tm b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.tm span { display: block; font-family: var(--mono); font-size: 11px; opacity: .95; white-space: nowrap; }
+.tm.sm span { font-size: 10px; }
+.ov-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 18px; font-size: 12.5px; }
+.ov-list div { display: grid; grid-template-columns: 12px 1fr auto; gap: 6px; align-items: baseline; }
+.ov-list i { width: 10px; height: 10px; border-radius: 2px; }
+.ov-list .num { color: var(--muted); }
+.head { display: grid; gap: 6px; }
+.total { font-family: var(--display); font-size: 24px; font-weight: 600; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.total .lab { font-family: var(--body); font-size: 13px; font-weight: 600; color: var(--muted); display: block; }
+.big { font-family: var(--display); font-size: 34px; font-weight: 600; line-height: 1.1; }
+.sub { color: var(--muted); font-size: 13px; }
+.pbar { margin: 0; display: grid; gap: 4px; }
+.scen { display: grid; gap: 12px; }
+.srow { display: grid; gap: 4px; }
+.srow .lbl { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.srow .lbl .num { font-size: 12.5px; color: var(--muted); }
+.srow.mine { padding-top: 10px; border-top: 1px solid var(--line); }
+.srow.mine .lbl { font-weight: 600; }
+.srow.mine .lbl .num { color: var(--fg); }
+.srow.mine .pbar-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pbar-track { position: relative; height: 22px; background: var(--track); border-radius: 3px; }
+.stack { display: flex; height: 100%; overflow: hidden; border-radius: 3px; }
+.stack div { height: 100%; border-right: 1px solid var(--panel); }
+.stack div:last-child { border-right: 0; }
+.ref { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px dashed; }
+.axis { position: relative; height: 16px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+.axis span { position: absolute; transform: translateX(-50%); }
+.axis span:first-child { transform: none; }
+.axis span:last-child { transform: translateX(-100%); }
+.refs { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.refs span.k { display: inline-block; width: 0; height: 11px; border-left: 2px dashed; margin-right: 8px; vertical-align: -1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td.r, th.r { text-align: right; }
+tr.kind td { background: var(--bg); font-family: var(--display); font-weight: 600; font-size: 14px; letter-spacing: .02em; }
+tr.off td:not(:first-child) { opacity: .45; }
+td input[type=range] { min-width: 90px; }
+.cell-share { display: grid; grid-template-columns: minmax(90px, 1fr) 42px; gap: 8px; align-items: center; min-width: 150px; }
+.bar { position: relative; height: 10px; background: var(--track); border-radius: 3px; min-width: 80px; }
+.bar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--green); border-radius: 3px; }
+.bars { display: grid; gap: 8px; }
+.bars .b { display: grid; grid-template-columns: 150px minmax(0, 1fr) 120px; gap: 10px; align-items: center; font-size: 13px; }
+@media (max-width: 560px) { .bars .b { grid-template-columns: 110px minmax(0, 1fr) 92px; } }
+.bars .t { position: relative; height: 14px; background: var(--track); border-radius: 3px; }
+.bars .t .all { position: absolute; left: 0; top: 0; bottom: 0; background: var(--line); border-radius: 3px; }
+.bars .t .rem { position: absolute; left: 0; top: 0; bottom: 0; background: var(--green); border-radius: 3px; }
+.bars .v { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--muted); }
+.note { font-size: 13px; color: var(--muted); display: grid; gap: 8px; }
+.note li { margin-bottom: 4px; }
+.pill { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.warn { border-left: 3px solid var(--amber); padding: 8px 12px; background: var(--panel); font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) { .stack div, .bars .rem, .bar b { transition: width .3s ease; } }
+</style>
+
+<div class="wrap">
+  <header style="display:grid;gap:8px">
+    <h1>HPC storage assessment</h1>
+    <p class="lede">What is stored, and how much could be removed. Move the settings to change the estimate. All volumes of the full scan (/researchers, /home, /scratch, /pipeline, lab and team shares, facilities). Based on files of 10 MB or more.</p>
+  </header>
+
+  <div class="topbar">
+    <label class="filt">Volume <select id="f-vol" aria-label="Volume"><option value="">All volumes</option></select></label>
+    <label class="filt">Lab/Team <select id="f-lab" aria-label="Lab or Team"><option value="">All Labs/Teams</option></select></label>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" id="tab-store" aria-controls="panel-store" aria-selected="true"><span class="n">1</span>What is stored</button>
+    <button type="button" role="tab" id="tab-est" aria-controls="panel-est" aria-selected="false"><span class="n">2</span>Estimate</button>
+    <button type="button" role="tab" id="tab-hold" aria-controls="panel-hold" aria-selected="false"><span class="n">3</span>What holds it back</button>
+    <button type="button" role="tab" id="tab-kind" aria-controls="panel-kind" aria-selected="false"><span class="n">4</span>By kind of file</button>
+    <button type="button" role="tab" id="tab-how" aria-controls="panel-how" aria-selected="false"><span class="n">5</span>How it works</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="panel-store" aria-labelledby="tab-store">
+  <section class="panel overview" aria-label="What is stored">
+    <div class="ov-head">
+      <h2 class="big-h">What is stored</h2>
+      <div><span class="sub">Total </span><span class="ov-total num" id="ov-total"></span></div>
+    </div>
+    <div class="tmap" id="tmap" role="img" aria-label="Treemap of stored data by kind and type of file"></div>
+    <div class="legend" id="ov-legend"></div>
+    <div class="ov-list" id="ov-list"></div>
+  </section>
+
+  </div>
+  <div class="tabpanel" role="tabpanel" id="panel-est" aria-labelledby="tab-est" hidden>
+  <div class="main">
+    <section class="panel controls" aria-label="Assumptions">
+      <h2 class="big-h">Set the assumptions</h2>
+      <div class="ctl">
+        <span class="lab">Start from</span>
+        <div class="presets">
+          <button class="preset" id="p-best" type="button">Best estimate</button>
+          <button class="preset" id="p-cons" type="button">Cautious</button>
+          <button class="preset" id="p-aggr" type="button">Generous</button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="ctl">
+          <label for="tier">BAMs that count as reproducible</label>
+          <select id="tier">
+            <option value="strict">Raw FASTQ + script beside BAM</option>
+            <option value="presumed">Raw FASTQ found</option>
+            <option value="weak">Same sample name only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="ctl">
+          <label for="age">Skip files changed in the last</label>
+          <div class="slide"><input type="range" id="age" min="0" max="7" step="1" value="2"><output id="age-o" for="age"></output></div>
+        </div>
+        <div class="ctl">
+          <label for="idle">Skip projects with changes in the last</label>
+          <div class="slide"><input type="range" id="idle" min="0" max="5" step="1" value="0"><output id="idle-o" for="idle"></output></div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="ctl">
+          <label for="pol">Patient data</label>
+          <select id="pol">
+            <option value="keep">Keep all</option>
+            <option value="scratch">Remove scratch and copies only</option>
+            <option value="same">Treat like other data</option>
+          </select>
+        </div>
+
+      </div>
+
+      <div class="grid2">
+        <div class="ctl">
+          <label for="human">Estimated human proportion</label>
+          <div class="slide"><input type="range" id="human" min="0" max="100" step="1"><output id="human-o" for="human"></output></div>
+        </div>
+        <div class="ctl">
+          <label for="patient">Proportion of patient data</label>
+          <div class="slide"><input type="range" id="patient" min="0" max="100" step="1"><output id="patient-o" for="patient"></output></div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <label class="check"><input type="checkbox" id="public" checked> Remove public downloads (TCGA, GEO, SRA)</label>
+        <label class="check"><input type="checkbox" id="dups" checked> Remove duplicate copies of 1 GB or more</label>
+      </div>
+
+      <div class="grid2">
+        <div class="ctl">
+          <label class="check"><input type="checkbox" id="cram"> Convert remaining BAMs to CRAM if older than</label>
+          <div class="slide"><input type="range" id="cram-age" min="0" max="7" step="1" value="3" aria-label="Convert BAMs older than"><output id="cram-age-o" for="cram-age"></output></div>
+        </div>
+        <div class="ctl">
+          <label for="cram-pct">Space saved by CRAM</label>
+          <div class="slide"><input type="range" id="cram-pct" min="20" max="70" step="5" value="50"><output id="cram-pct-o" for="cram-pct"></output></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel result" aria-live="polite">
+      <div class="head">
+        <div class="total"><span class="lab">Total data</span> <span id="tot" class="num"></span></div>
+        <h3>Estimated space freed</h3>
+      </div>
+      <figure class="pbar" role="img" aria-label="Share of data in scope that could be removed under three scenarios and your settings, by kind of file">
+        <div class="scen" id="scen"></div>
+        <div class="axis" aria-hidden="true"><span style="left:0">0%</span><span style="left:25%">25%</span><span style="left:50%">50%</span><span style="left:75%">75%</span><span style="left:100%">100%</span></div>
+      </figure>
+      <div class="legend" id="legend"></div>
+      <div class="warn" id="warn"></div>
+    </aside>
+  </div>
+
+  </div>
+  <div class="tabpanel" role="tabpanel" id="panel-hold" aria-labelledby="tab-hold" hidden>
+  <section class="panel" aria-label="What holds it back">
+    <h2 class="big-h">What holds it back</h2>
+    <p class="wf-lead" id="wf-lead"></p>
+    <div class="wf" id="wf"></div>
+    <p class="hint">Uses the settings in tab 2 and the group chosen above. Each step takes away what the step before left, so the order matters: a file counted under one step is not counted again under a later one. "Lifted alone" is how much more could go if only that limit were lifted. CRAM savings are not included here.</p>
+  </section>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="panel-kind" aria-labelledby="tab-kind" hidden>
+  <section class="panel">
+    <div style="display:grid;gap:4px">
+      <h2>By kind of file</h2>
+      <p class="hint">Turn a kind on or off and set what share of it could go. Every share starts at 100%; BAMs follow the reproducibility setting.</p>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th></th><th>Kind of file</th><th class="r">In scope</th><th>Share removable</th><th class="r">Removable</th><th>What it is</th></tr></thead>
+        <tbody id="cat-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>By likely origin</h2>
+      <div class="bars" id="by-origin"></div>
+      <p class="hint">Grey is everything in scope; green is the removable part. Origin is guessed from words in the path.</p>
+    </section>
+    <section class="panel">
+      <h2>By file age</h2>
+      <div class="bars" id="by-age"></div>
+      <p class="hint">Age is time since the file was last modified.</p>
+    </section>
+  </div>
+
+  </div>
+  <div class="tabpanel" role="tabpanel" id="panel-how" aria-labelledby="tab-how" hidden>
+  <section class="panel note">
+    <h2 style="color:var(--fg)">How the estimate works</h2>
+    <ul style="margin:0;padding-left:18px">
+      <li>Each file is counted once (hard links once by inode) and placed in the first kind it matches, from pipeline scratch down to general file types.</li>
+      <li>Removable = size × share for its kind × origin factor, counted only if neither the file nor its project changed within the two skip limits.</li>
+      <li>With CRAM conversion on, plain and Cell Ranger BAMs above the CRAM age that are not removed shrink by the chosen saving. The three scenarios leave CRAM off; only your settings use it.</li>
+      <li>Plain BAM and Cell Ranger BAM shares come from the rule run on the Johnstone lab, split by age (under 5 years or 5 years and older), for the reproducibility setting chosen.</li>
+      <li>Patient data follows the patient setting. A path counts as likely patient if it mentions patients, trials, cohorts, biopsies, tumours, germline, familial, FFPE, PBMC, bone marrow, cfDNA, WGS or exome, after public downloads, mouse genomes and named cell lines are ruled out. That is broad on purpose: at Peter Mac most human sequencing is from patients. Unlabelled human data and data of unknown origin are split using the two sliders.</li>
+      <li>Not included: files under 10 MB (<span id="small"></span>). Copies are counted across all volumes: a file of 1 GB or more is an extra copy when a file with the same name and size exists anywhere else on the cluster; the copy in /pipeline (the repository) is kept if there is one, else the oldest.</li>
+      <li>Lab/Team: the Lab/Team of the person who owns each file, except that Core Bioinformatics files count to the Lab/Team whose folder holds them (the folder view of the people-by-lab report). The same share mounted twice (e.g. /team_folders/oshlack_lab and /oshlack_lab) is counted once.</li>
+      <li>Raw FASTQ, instrument raw data and analysis files start switched off. Raw data can only go once a verified copy is in the sequencing repository or an archive, and we don't have that match for everyone yet.</li>
+      <li>This is a planning estimate, not a rule run. Owners haven't confirmed data categories, required records or legal holds.</li>
+    </ul>
+    <p>Full scan <span id="run"></span> · <span id="scans"></span> folders · <span id="people"></span> file owners · built <span id="built"></span> from scan lists only.</p>
+  </section>
+  </div>
+</div>
+
+<script>
+const D = __DATA__;
+const AGE_LO = [0, 1, 2, 3, 4, 5, 7, 10];
+const AGE_LABEL = ["Under 1 year", "1–2 years", "2–3 years", "3–4 years", "4–5 years", "5–7 years", "7–10 years", "10+ years"];
+const AGE_STEPS = [0, 1, 2, 3, 4, 5, 7, 10];
+const IDLE_LO = [0, 1, 2, 3, 4, 5];
+// BAM reproducibility pass rates from the Johnstone lab's 0.7.0 classification, by age under or over 5 years
+const TIER = { strict: [0.585, 0.257], presumed: [0.632, 0.387], weak: [0.706, 0.623] };
+const KINDS = [
+  { key: "scratch", label: "Pipeline scratch", col: "--k1" },
+  { key: "copies", label: "Redundant copies", col: "--k2" },
+  { key: "regen", label: "Regenerable outputs", col: "--k3" },
+  { key: "bam", label: "Alignments (BAM/CRAM)", col: "--k4" },
+  { key: "primary", label: "Primary data", col: "--k5" },
+  { key: "other", label: "Analysis, documents and other", col: "--k6" }
+];
+const CATS = {
+  nextflow_work: ["scratch", "Nextflow work folders", 100, true, "Nextflow task folders (work/)."],
+  cromwell_inputs: ["scratch", "Cromwell call inputs", 100, true, "Copies of inputs made for each Cromwell task."],
+  cromwell_execution: ["scratch", "Cromwell call execution", 100, true, "Cromwell task folders; some runs left their only output here."],
+  caches_envs: ["scratch", "Caches, temp and software environments", 100, true, "Spark, STAR temp, conda, containers and trash folders."],
+  cellranger_internal: ["scratch", "Cell Ranger internal folders", 100, true, "Cell Ranger working folders (SC_*_CS); results are in outs/."],
+  rnaseqc: ["scratch", "RNA-SeQC outputs", 100, true, "RNA-SeQC output folders."],
+  qc_bam_copy: ["copies", "Intermediate BAMs from QC steps (_rgadded; dups_marked with a later BAM)", 100, true, "BAMs named _rgadded, or dups_marked when a later BAM made from them sits in the same folder (a duplicate-marked BAM with nothing after it is the final BAM and is not counted)."],
+  bam_superseded: ["copies", "Unsorted or undeduplicated BAMs (processed version kept)", 100, true, "A sorted, duplicate-marked or deduplicated BAM of the same name sits in the same folder."],
+  temp_alignment: ["copies", "Alignments in temp or intermediate folders", 100, true, "BAM, SAM or FASTQ inside tmp, temp or intermediate folders."],
+  sam: ["regen", "SAM files", 100, true, "Uncompressed alignments."],
+  pileup: ["regen", "Pileups", 100, true, "mpileup and pileup files."],
+  fastq_trimmed: ["regen", "Trimmed FASTQ", 100, true, "FASTQ named trim, _val_1/2, paired/unpaired, fastp or cleaned."],
+  coverage_track: ["regen", "Coverage tracks (BigWig, bedGraph, TDF)", 100, false, "BigWig, bedGraph, wig and TDF."],
+  reference_index: ["regen", "Reference genomes and indexes", 100, true, "FASTA, GTF and aligner indexes."],
+  large_table: ["regen", "Large tables over 50 MB", 100, false, "CSV, TSV, TXT and similar over 50 MB."],
+  variants: ["regen", "Variant files (VCF, MAF)", 100, false, "VCF, gVCF, BCF and MAF."],
+  bam_plain: ["bam", "Plain BAM and CRAM", null, true, "Share from the reproducibility setting and age."],
+  cellranger_bam: ["bam", "Cell Ranger BAMs", null, true, "Same shares as plain BAMs."],
+  bam_index: ["bam", "BAM and CRAM indexes", null, true, "Same shares as plain BAMs."],
+  fastq_raw: ["primary", "Raw FASTQ (in-house)", 100, false, "FASTQ not named as trimmed. Off: needs a verified copy elsewhere."],
+  fastq_public: ["primary", "Public FASTQ and SRA (externally available)", 100, false, "Path names a public source (SRA, GEO, TCGA, ENCODE…). Off here; the public downloads tick box covers it."],
+  instrument_raw: ["primary", "Instrument raw data (imaging, mass spec, BCL, flow)", 100, false, "Imaging, mass spec, BCL, flow and nanopore raw files. Off: primary records."],
+  other: ["other", "Analysis objects, documents, code and other", 100, false, "Everything else. Off: not assessed by this tool."]
+};
+const ORIGIN_LABEL = { public_download: "Public download", mouse: "Mouse", human_cell_line: "Human cell line", likely_patient: "Likely patient", human_unlabelled: "Human, unlabelled", unknown: "Not stated in path" };
+const SHORT = { nextflow_work: "Nextflow work", cromwell_inputs: "Cromwell inputs", cromwell_execution: "Cromwell execution", caches_envs: "Caches and environments",
+  cellranger_internal: "Cell Ranger internal", rnaseqc: "RNA-SeQC", qc_bam_copy: "Intermediate QC BAMs", bam_superseded: "Unsorted/undeduplicated BAMs", temp_alignment: "Temp alignments",
+  sam: "SAM", pileup: "Pileups", fastq_trimmed: "Trimmed FASTQ", coverage_track: "Coverage tracks", reference_index: "References and indexes", large_table: "Large tables",
+  variants: "VCF and MAF", bam_plain: "BAM and CRAM", cellranger_bam: "Cell Ranger BAMs", bam_index: "BAM indexes", fastq_raw: "FASTQ, in-house",
+  fastq_public: "FASTQ, public (SRA)", instrument_raw: "Instrument raw data", other: "Analysis, documents, other" };
+const SCRATCH_OK = new Set(["scratch", "copies"]);
+const PRESETS = {
+  best: { tier: "strict", age: 2, idle: 0, ageScratch: false, pol: "scratch", reserve: 10, pub: true, pubShare: 100, dups: true, catDefault: true },
+  cons: { tier: "strict", age: 4, idle: 2, ageScratch: true, pol: "keep", reserve: 20, pub: false, pubShare: 100, dups: true, catDefault: true, extraOff: ["cromwell_execution", "reference_index"] },
+  aggr: { tier: "weak", age: 1, idle: 0, ageScratch: false, pol: "same", reserve: 5, pub: true, pubShare: 100, dups: true, catDefault: true, extraOn: ["coverage_track", "large_table", "variants"] }
+};
+const $ = id => document.getElementById(id);
+const st = { vol: "", lab: "", cats: {} };
+const fmtTB = v => v >= 100 ? Math.round(v).toLocaleString() + " TB" : v >= 10 ? v.toFixed(1) + " TB" : v.toFixed(2) + " TB";
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// Column order in D.rows: volume, Lab/Team, category, origin, age band, idle band, copy flag, GB
+const ROWS = D.rows.map(r => ({ v: D.vols[r[0]], l: D.labs[r[1]], c: D.cats[r[2]] === "fastq_raw" && D.origins[r[3]] === "public_download" ? "fastq_public" : D.cats[r[2]], o: D.origins[r[3]], ab: r[4] - 1, ib: r[5] - 1, dup: r[6], tb: r[7] / 1000 }));
+
+// A scenario is a plain settings object, so the three fixed scenarios and the sliders share one calculation
+function presetSettings(name) {
+  const p = PRESETS[name], cats = {};
+  for (const [c, m] of Object.entries(CATS)) {
+    cats[c] = { on: m[3], share: m[2] === null ? 0 : m[2] };
+    if (p.extraOff && p.extraOff.includes(c)) cats[c].on = false;
+    if (p.extraOn && p.extraOn.includes(c)) cats[c].on = true;
+  }
+  const d = scopeDefaults();
+  return { tier: p.tier, minAge: p.age, minIdle: p.idle, ageScratch: true, pol: p.pol, reserve: 0, pub: p.pub, pubShare: p.pubShare, dups: p.dups,
+    human: d.human, patient: d.patient, cram: false, cramAge: 3, cramPct: 50, cats };
+}
+// Human and patient shares for the data in scope, from files whose paths say what they are
+function scopeDefaults() {
+  const t = {};
+  for (const r of ROWS) if (inScope(r)) t[r.o] = (t[r.o] || 0) + r.tb;
+  const g = k => t[k] || 0, hum = g("likely_patient") + g("human_cell_line") + g("human_unlabelled");
+  const human = hum + g("mouse") > 0 ? hum / (hum + g("mouse")) : D.human_share;
+  const patient = g("likely_patient") + g("human_cell_line") > 0 ? g("likely_patient") / (g("likely_patient") + g("human_cell_line")) : D.patient_share;
+  return { human: Math.round(human * 100), patient: Math.round(patient * 100) };
+}
+function resetSplits() {
+  const d = scopeDefaults();
+  $("human").value = d.human; $("patient").value = d.patient;
+  syncOutputs();
+}
+function uiSettings() {
+  return { tier: $("tier").value, minAge: AGE_STEPS[$("age").value], minIdle: +$("idle").value, ageScratch: true, pol: $("pol").value,
+    reserve: 0, pub: $("public").checked, pubShare: st.pubShare, dups: $("dups").checked, human: +$("human").value, patient: +$("patient").value, cram: $("cram").checked, cramAge: AGE_STEPS[$("cram-age").value], cramPct: +$("cram-pct").value, cats: st.cats };
+}
+function catShare(S, c, ab) {
+  const meta = CATS[c] || CATS.other;
+  if (meta[2] === null) { if (S.tier === "all") return 1; const t = TIER[S.tier]; return AGE_LO[ab] >= 5 ? t[1] : t[0]; }
+  return S.cats[c].share / 100;
+}
+function originFactor(S, o, kind) {
+  const pf = S.pol === "same" ? 1 : S.pol === "scratch" ? (SCRATCH_OK.has(kind) ? 1 : 0) : 0;
+  const p = S.patient / 100, h = S.human / 100;
+  if (o === "likely_patient") return pf;
+  if (o === "human_unlabelled") return p * pf + (1 - p);
+  if (o === "unknown") return h * (p * pf + (1 - p)) + (1 - h);
+  return 1;
+}
+function inScope(r) {
+  // The two filters at the top: one volume and/or one Lab/Team, or everything
+  if (st.vol && r.v !== st.vol) return false;
+  if (st.lab && r.l !== st.lab) return false;
+  return true;
+}
+function compute(S) {
+  const minAge = S.minAge, minIdle = S.minIdle, reserve = S.reserve / 100;
+  const pub = S.pub, pubShare = S.pubShare / 100, dups = S.dups, ageScratch = S.ageScratch;
+  const out = { tot: 0, rem: 0, cram: 0, cat: {}, kind: {}, origin: {}, age: Array(8).fill(0).map(() => [0, 0]) };
+  for (const r of ROWS) {
+    if (!inScope(r)) continue;
+    const meta = CATS[r.c] || CATS.other, kind = meta[0];
+    out.tot += r.tb;
+    const ct = out.cat[r.c] || (out.cat[r.c] = [0, 0]); ct[0] += r.tb;
+    const og = out.origin[r.o] || (out.origin[r.o] = [0, 0]); og[0] += r.tb;
+    out.age[r.ab][0] += r.tb;
+    const ageOK = (kind === "scratch" && !ageScratch) || AGE_LO[r.ab] >= minAge;
+    const cramable = S.cram && (r.c === "bam_plain" || r.c === "cellranger_bam") && AGE_LO[r.ab] >= S.cramAge;
+    if (!ageOK || IDLE_LO[r.ib] < minIdle) { if (cramable) out.cram += r.tb * S.cramPct / 100; continue; }
+    let share = S.cats[r.c].on ? catShare(S, r.c, r.ab) : 0;
+    if (dups && r.dup) share = 1;
+    if (pub && r.o === "public_download" && r.c !== "other") share = Math.max(share, pubShare);
+    const rem = r.tb * share * originFactor(S, r.o, kind) * (1 - reserve);
+    out.rem += rem; ct[1] += rem; og[1] += rem; out.age[r.ab][1] += rem;
+    out.kind[kind] = (out.kind[kind] || 0) + rem;
+    if (cramable) out.cram += (r.tb - rem) * S.cramPct / 100;
+  }
+  return out;
+}
+
+function refList() {
+  // No reference lines: the page shows scenarios only
+  return [];
+}
+function stackHTML(o) {
+  return KINDS.map(k => { const v = o.kind[k.key] || 0; return v > 0 ? `<div title="${k.label}: ${fmtTB(v)}" style="width:${100 * v / o.tot}%;background:var(${k.col})"></div>` : ""; }).join("") +
+    (o.cram > 0 ? `<div title="Saved by converting BAM to CRAM: ${fmtTB(o.cram)}" style="width:${100 * o.cram / o.tot}%;background:var(--k7)"></div>` : "");
+}
+const SCEN = [["cons", "Cautious"], ["best", "Best estimate"], ["aggr", "Generous"]];
+// Squarified treemap: lays items (value > 0) into the rectangle x, y, w, h with near-square cells
+function squarify(items, x, y, w, h) {
+  const out = [], total = items.reduce((s, i) => s + i.v, 0);
+  if (!total) return out;
+  const scale = (w * h) / total;
+  let rest = items.map(i => ({ ...i, a: i.v * scale })).sort((a, b) => b.a - a.a);
+  const worst = (row, side) => { const s = row.reduce((t, r) => t + r.a, 0), mx = Math.max(...row.map(r => r.a)), mn = Math.min(...row.map(r => r.a));
+    return Math.max(side * side * mx / (s * s), (s * s) / (side * side * mn)); };
+  while (rest.length) {
+    const side = Math.min(w, h); let row = [rest[0]], i = 1;
+    while (i < rest.length && worst(row.concat(rest[i]), side) <= worst(row, side)) { row.push(rest[i]); i++; }
+    rest = rest.slice(i);
+    const s = row.reduce((t, r) => t + r.a, 0);
+    if (w >= h) { const cw = s / h; let cy = y; for (const r of row) { const ch = r.a / cw; out.push({ ...r, x, y: cy, w: cw, h: ch }); cy += ch; } x += cw; w -= cw; }
+    else { const rh = s / w; let cx = x; for (const r of row) { const cw = r.a / rh; out.push({ ...r, x: cx, y, w: cw, h: rh }); cx += cw; } y += rh; h -= rh; }
+  }
+  return out;
+}
+// Kinds first, then the file types inside each kind, laid out in pixels of the real box.
+// Anything under 2% of the total is merged so every box is big enough for a name: small types
+// within a kind become "Other (n types)", and whatever is still too small goes into one grey box.
+// The two FASTQ types get their own box from 0.5% up, so in-house and public can be compared.
+let lastO = null;
+function drawTreemap(o) {
+  lastO = o;
+  const box = $("tmap"), W = Math.max(280, box.clientWidth || 900), H = Math.round(W < 560 ? W * 1.1 : W / 2.2);
+  box.style.height = H + "px";
+  const types = c => (o.cat[c] || [0])[0], tiny = 0.02 * o.tot;
+  const kinds = KINDS.map(k => ({ k, v: Object.keys(CATS).filter(c => CATS[c][0] === k.key).reduce((s, c) => s + types(c), 0) })).filter(k => k.v > 0);
+  const groups = [], rest = [];
+  for (const kr of kinds) {
+    const all = Object.keys(CATS).filter(c => CATS[c][0] === kr.k.key && types(c) > 0).map(c => ({ v: types(c), name: SHORT[c] || CATS[c][1], full: CATS[c][1], keep: (c === "fastq_raw" || c === "fastq_public") && types(c) >= 0.005 * o.tot }));
+    const cells = all.filter(x => x.v >= tiny || x.keep), small = all.filter(x => x.v < tiny && !x.keep), sv = small.reduce((s, x) => s + x.v, 0);
+    if (sv >= tiny) cells.push(small.length === 1 ? small[0] : { v: sv, name: (cells.length ? "Other " : kr.k.label + " ") + "(" + small.length + " types)", full: small.map(x => x.full).join(", ") });
+    else rest.push(...small);
+    if (cells.length) groups.push({ v: cells.reduce((s, x) => s + x.v, 0), col: kr.k.col, cells });
+  }
+  if (rest.length) groups.push({ v: rest.reduce((s, x) => s + x.v, 0), col: "--muted", cells: [{ v: rest.reduce((s, x) => s + x.v, 0), name: "Small items (" + rest.length + " types)", full: rest.map(x => x.full).join(", ") }] });
+  let html = "";
+  for (const g of squarify(groups, 0, 0, W, H)) {
+    for (const r of squarify(g.cells, g.x, g.y, g.w, g.h)) {
+      // Whole pixels, kept inside the box
+      const x = Math.round(r.x), y = Math.round(r.y), w = Math.min(W, Math.round(r.x + r.w)) - x, h = Math.min(H, Math.round(r.y + r.h)) - y;
+      if (w < 1 || h < 1) continue;
+      const pct = 100 * r.v / o.tot, sm = w < 90 || h < 34, num = h >= (sm ? 30 : 36) && w >= 56;
+      html += `<div class="tm${sm ? " sm" : ""}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:var(${g.col})" title="${r.full}: ${fmtTB(r.v)} (${pct.toFixed(1)}%)">` +
+        `<b>${r.name}</b>` + (num ? `<span>${fmtTB(r.v)} · ${pct < 1 ? "<1" : pct.toFixed(0)}%</span>` : "") + `</div>`;
+    }
+  }
+  box.innerHTML = html;
+  $("ov-total").textContent = fmtTB(o.tot);
+  const ks = kinds.slice().sort((a, b) => b.v - a.v);
+  $("ov-legend").innerHTML = ks.map(k => `<span><i style="background:var(${k.k.col})"></i><b>${k.k.label}</b> <span class="num">${fmtTB(k.v)} · ${(100 * k.v / o.tot).toFixed(0)}%</span></span>`).join("");
+  // Every file type with its size, so nothing depends on hovering
+  $("ov-list").innerHTML = ks.flatMap(k => Object.keys(CATS).filter(c => CATS[c][0] === k.k.key && types(c) > 0).sort((a, b) => types(b) - types(a))
+    .map(c => `<div><i style="background:var(${k.k.col})"></i><span>${CATS[c][1]}</span><span class="num">${fmtTB(types(c))} · ${(100 * types(c) / o.tot).toFixed(1)}%</span></div>`)).join("");
+}
+window.addEventListener("resize", () => { if (lastO) drawTreemap(lastO); });
+// Where the data goes under settings S, in this order: types switched off, files too recent,
+// projects too recent, patient data kept, BAMs not counted as reproducible, shares below 100%, removable
+function blockers(S) {
+  const b = { tot: 0, off: 0, offType: {}, recent: 0, proj: 0, patient: 0, bam: 0, slider: 0, rem: 0 };
+  for (const r of ROWS) {
+    if (!inScope(r)) continue;
+    const meta = CATS[r.c] || CATS.other, kind = meta[0];
+    b.tot += r.tb;
+    const forced = (S.dups && r.dup) || (S.pub && r.o === "public_download" && r.c !== "other");
+    if (!S.cats[r.c].on && !forced) { b.off += r.tb; b.offType[r.c] = (b.offType[r.c] || 0) + r.tb; continue; }
+    if (AGE_LO[r.ab] < S.minAge) { b.recent += r.tb; continue; }
+    if (IDLE_LO[r.ib] < S.minIdle) { b.proj += r.tb; continue; }
+    const f = originFactor(S, r.o, kind); b.patient += r.tb * (1 - f);
+    let share = S.cats[r.c].on ? catShare(S, r.c, r.ab) : 0;
+    if (S.dups && r.dup) share = 1;
+    if (S.pub && r.o === "public_download" && r.c !== "other") share = Math.max(share, S.pubShare / 100);
+    const left = r.tb * f;
+    if (meta[2] === null && share < 1) b.bam += left * (1 - share); else b.slider += left * (1 - share);
+    b.rem += left * share;
+  }
+  return b;
+}
+// Removable with one limit lifted, everything else as set
+function liftOne(S, which) {
+  const T = { ...S, cats: {} };
+  for (const c of Object.keys(S.cats)) T.cats[c] = { ...S.cats[c] };
+  if (which === "off") for (const c of Object.keys(T.cats)) T.cats[c].on = true;
+  if (which === "recent") T.minAge = 0;
+  if (which === "proj") T.minIdle = 0;
+  if (which === "patient") T.pol = "same";
+  if (which === "bam") T.tier = "all";
+  if (which === "slider") for (const c of Object.keys(T.cats)) T.cats[c].share = 100;
+  return blockers(T).rem;
+}
+function drawBlockers(S) {
+  const b = blockers(S), pc = v => b.tot ? (100 * v / b.tot) : 0, yrs = n => n === 1 ? "1 year" : n + " years";
+  const offNames = Object.entries(b.offType).sort((x, y) => y[1] - x[1]).map(([c]) => SHORT[c] || CATS[c][1]);
+  const steps = [
+    ["off", "Types switched off", offNames.length ? offNames.slice(0, 4).join(", ") + (offNames.length > 4 ? "…" : "") : "none", b.off],
+    ["recent", "Files changed in the last " + (S.minAge ? yrs(S.minAge) : "—"), S.minAge ? "file age limit" : "limit off", b.recent],
+    ["proj", "Projects with changes in the last " + (S.minIdle ? yrs(S.minIdle) : "—"), S.minIdle ? "project activity limit" : "limit off", b.proj],
+    ["patient", "Patient data kept", { keep: "Keep all", scratch: "Remove scratch and copies only", same: "Treat like other data" }[S.pol], b.patient],
+    ["bam", "BAMs not counted as reproducible", $("tier").selectedOptions ? $("tier").selectedOptions[0].textContent : "", b.bam],
+    ["slider", "Shares set below 100%", "share sliders in tab 4", b.slider]
+  ].filter(s => s[0] !== "slider" || s[3] > 0.005);
+  const topKey = steps.slice().sort((x, y) => y[3] - x[3])[0][0];
+  let x = 0, h = `<div class="s total"><span class="name">Total stored</span><div class="t"><b style="left:0;width:100%"></b></div><span class="v">${fmtTB(b.tot)}</span></div>`;
+  for (const [k, name, sub, v] of steps) {
+    const gain = liftOne(S, k) - b.rem;
+    h += `<div class="s${k === topKey ? " top" : ""}"><span class="name">− ${name}<span class="sub2">${sub}</span></span><div class="t"><b style="left:${pc(x)}%;width:${pc(v)}%"></b></div>` +
+      `<span class="v">${fmtTB(v)} · ${pc(v).toFixed(0)}%<span class="sub2">lifted alone: +${fmtTB(Math.max(0, gain))}</span></span></div>`;
+    x += v;
+  }
+  h += `<div class="s final"><span class="name"><b>= Could be removed</b></span><div class="t"><b style="left:${pc(x)}%;width:${pc(b.rem)}%"></b></div><span class="v"><b>${fmtTB(b.rem)} · ${pc(b.rem).toFixed(0)}%</b></span></div>`;
+  $("wf").innerHTML = h;
+  const top = steps.find(s => s[0] === topKey), byGain = steps.map(s => [s, liftOne(S, s[0]) - b.rem]).sort((p, q) => q[1] - p[1])[0];
+  $("wf-lead").innerHTML = `Of <b>${fmtTB(b.tot)}</b> stored, <b>${fmtTB(b.rem)}</b> (${pc(b.rem).toFixed(0)}%) could be removed with these settings. ` +
+    `The biggest step is <b>${top[1]}</b>: ${fmtTB(top[3])} (${pc(top[3]).toFixed(0)}%). ` +
+    `Lifting one limit on its own frees the most for <b>${byGain[0][1]}</b>: +${fmtTB(Math.max(0, byGain[1]))}.`;
+}
+function render() {
+  const o = compute(uiSettings()), R = refList();
+  const marks = R.map(r => `<div class="ref" style="left:${r.v}%;border-color:${r.col}" title="${r.label}: ${r.v}%"></div>`).join("");
+  const row = (label, x, mine) => { const freed = x.rem + x.cram, pct = x.tot ? 100 * freed / x.tot : 0;
+    return `<div class="srow${mine ? " mine" : ""}"><div class="lbl"><span>${label}</span><span class="num">${pct.toFixed(1)}% · ${fmtTB(freed)}</span></div><div class="pbar-track"><div class="stack">${stackHTML(x)}</div>${marks}</div></div>`; };
+  $("scen").innerHTML = SCEN.map(([k, l]) => row(l, compute(presetSettings(k)), false)).join("") + row("Your settings", o, true);
+  $("tot").textContent = fmtTB(o.tot);
+  drawTreemap(o);
+  drawBlockers(uiSettings());
+  $("legend").innerHTML = KINDS.filter(k => (o.kind[k.key] || 0) > 0).map(k => `<span><i style="background:var(${k.col})"></i>${k.label} <span class="num">${fmtTB(o.kind[k.key])}</span></span>`).join("") +
+    (o.cram > 0 ? `<span><i style="background:var(--k7)"></i>Saved by converting BAM to CRAM <span class="num">${fmtTB(o.cram)}</span></span>` : "");
+  // Category table values
+  for (const c of Object.keys(CATS)) {
+    const v = o.cat[c] || [0, 0];
+    const tr = $("tr-" + c); if (!tr) continue;
+    tr.classList.toggle("off", !st.cats[c].on);
+    $("tot-" + c).textContent = fmtTB(v[0]);
+    $("rem-" + c).textContent = fmtTB(v[1]);
+  }
+  for (const k of KINDS) { const el = $("kt-" + k.key); if (!el) continue; let a = 0, b = 0; for (const c of Object.keys(CATS)) if (CATS[c][0] === k.key && o.cat[c]) { a += o.cat[c][0]; b += o.cat[c][1]; } el.textContent = `${fmtTB(b)} of ${fmtTB(a)}`; }
+  bars("by-origin", D.origins.map(k => [ORIGIN_LABEL[k], o.origin[k] || [0, 0]]));
+  bars("by-age", AGE_LABEL.map((l, i) => [l, o.age[i]]));
+  const big = Object.entries(o.cat).sort((a, b) => b[1][1] - a[1][1]).slice(0, 3).map(([c, v]) => `${CATS[c][1].toLowerCase()} (${fmtTB(v[1])})`);
+  $("warn").innerHTML = `Largest contributors: ${big.join(", ")}. `;
+}
+function bars(id, items) {
+  const max = Math.max(...items.map(i => i[1][0]), 1e-9);
+  $(id).innerHTML = items.map(([l, v]) => `<div class="b"><span>${l}</span><div class="t"><div class="all" style="width:${100 * v[0] / max}%"></div><div class="rem" style="width:${100 * v[1] / max}%"></div></div><span class="v">${fmtTB(v[1])} / ${fmtTB(v[0])}</span></div>`).join("");
+}
+function buildTable() {
+  let h = "";
+  for (const k of KINDS) {
+    h += `<tr class="kind"><td colspan="2">${k.label}</td><td colspan="4" class="num" style="font-family:var(--mono);font-size:12.5px;font-weight:400" id="kt-${k.key}"></td></tr>`;
+    for (const [c, m] of Object.entries(CATS)) {
+      if (m[0] !== k.key) continue;
+      const shareCell = m[2] === null ? `<span class="hint" id="sh-${c}"></span>` :
+        `<div class="cell-share"><input type="range" min="0" max="100" step="5" id="in-${c}" aria-label="Share removable for ${m[1]}"><output class="num" id="out-${c}"></output></div>`;
+      h += `<tr id="tr-${c}"><td><input type="checkbox" id="on-${c}" aria-label="Include ${m[1]}"></td><td>${m[1]}</td><td class="r num" id="tot-${c}"></td><td>${shareCell}</td><td class="r num" id="rem-${c}"></td><td class="hint">${m[4]}</td></tr>`;
+    }
+  }
+  $("cat-body").innerHTML = h;
+  for (const c of Object.keys(CATS)) {
+    $("on-" + c).addEventListener("change", e => { st.cats[c].on = e.target.checked; render(); });
+    const inp = $("in-" + c); if (inp) inp.addEventListener("input", e => { st.cats[c].share = +e.target.value; $("out-" + c).textContent = e.target.value + "%"; render(); });
+  }
+}
+function applyPreset(name) {
+  const p = presetSettings(name);
+  $("tier").value = p.tier; $("age").value = AGE_STEPS.indexOf(p.minAge); $("idle").value = p.minIdle;
+  $("pol").value = p.pol; $("public").checked = p.pub; st.pubShare = p.pubShare; $("dups").checked = p.dups;
+  $("human").value = p.human; $("patient").value = p.patient;
+  for (const c of Object.keys(CATS)) {
+    st.cats[c] = { on: p.cats[c].on, share: p.cats[c].share };
+    $("on-" + c).checked = st.cats[c].on;
+    if ($("in-" + c)) { $("in-" + c).value = st.cats[c].share; $("out-" + c).textContent = st.cats[c].share + "%"; }
+  }
+  syncOutputs(); render();
+}
+function syncOutputs() {
+  const y = AGE_STEPS[$("age").value]; $("age-o").textContent = y === 0 ? "off" : y + (y === 1 ? " year" : " years");
+  const i = +$("idle").value; $("idle-o").textContent = i === 0 ? "off" : i + (i === 1 ? " year" : " years");
+  $("human-o").textContent = $("human").value + "%"; $("patient-o").textContent = $("patient").value + "%";
+  const c = AGE_STEPS[$("cram-age").value]; $("cram-age-o").textContent = c === 0 ? "any age" : c + (c === 1 ? " year" : " years");
+  $("cram-pct-o").textContent = $("cram-pct").value + "%";
+}
+function setFilter() { st.vol = $("f-vol").value; st.lab = $("f-lab").value; resetSplits(); render(); }
+
+buildTable();
+st.pubShare = 100;
+resetSplits();
+$("small").textContent = D.small_tb.toLocaleString() + " TB in " + (D.small_files / 1e6).toFixed(0) + " million files";
+$("people").textContent = D.people.toLocaleString();
+$("run").textContent = D.run; $("scans").textContent = D.scans.toLocaleString(); $("built").textContent = D.built;
+// Fill the filters: volumes and Labs/Teams, largest first
+for (const [id, list] of [["f-vol", D.vols], ["f-lab", D.labs]])
+  for (const x of list) { const o = document.createElement("option"); o.value = x; o.textContent = x; $(id).appendChild(o); }
+$("f-vol").addEventListener("change", setFilter);
+$("f-lab").addEventListener("change", setFilter);
+for (const id of ["tier", "pol", "public", "dups", "cram"]) $(id).addEventListener("change", render);
+for (const id of ["age", "idle", "human", "patient", "cram-age", "cram-pct"]) $(id).addEventListener("input", () => { syncOutputs(); render(); });
+$("p-best").addEventListener("click", () => applyPreset("best"));
+$("p-cons").addEventListener("click", () => applyPreset("cons"));
+$("p-aggr").addEventListener("click", () => applyPreset("aggr"));
+applyPreset("best");
+function showTab(k) {
+  for (const b of document.querySelectorAll('.tabs [role="tab"]')) { const on = b.id === "tab-" + k; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; }
+  for (const p of document.querySelectorAll(".tabpanel")) p.hidden = p.id !== "panel-" + k;
+  if (k === "store" && lastO) drawTreemap(lastO);
+  try { localStorage.setItem("est-tab", k); } catch (e) {}
+}
+const TABKEYS = ["store", "est", "hold", "kind", "how"];
+for (const k of TABKEYS) $("tab-" + k).addEventListener("click", () => showTab(k));
+$("tab-store").parentElement.addEventListener("keydown", e => {
+  const i = TABKEYS.findIndex(k => $("tab-" + k).getAttribute("aria-selected") === "true");
+  const j = e.key === "ArrowRight" ? (i + 1) % TABKEYS.length : e.key === "ArrowLeft" ? (i + TABKEYS.length - 1) % TABKEYS.length : -1;
+  if (j >= 0) { showTab(TABKEYS[j]); $("tab-" + TABKEYS[j]).focus(); }
+});
+try { const k = localStorage.getItem("est-tab"); if (TABKEYS.includes(k)) showTab(k); } catch (e) {}
+</script>

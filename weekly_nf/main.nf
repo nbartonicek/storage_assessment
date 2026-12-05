@@ -31,7 +31,7 @@ process LIST_TARGET {
     tag "${label}"
 
     input:
-    tuple val(label), val(folder), val(depth), val(exclude), val(method)
+    tuple val(label), val(folder), val(depth), val(exclude), val(method), val(split)
 
     output:
     path 'units.tsv', emit: units
@@ -40,7 +40,7 @@ process LIST_TARGET {
     script:
     """
     export STORAGE='${params.storage}'
-    bash '${projectDir}/bin/list_target.sh' '${params.run}' '${label}' '${folder}' '${depth}' '${exclude}' '${method}'
+    bash '${projectDir}/bin/list_target.sh' '${params.run}' '${label}' '${folder}' '${depth}' '${exclude}' '${method}' '${split}'
     """
 
     stub:
@@ -406,13 +406,16 @@ workflow {
 // ---------- Stage 1: scans, tables, Labs/Teams, tally, trend report, splits ----------
 
 workflow SCAN_STAGE {
-    // Targets list: label, folder, depth, exclude (may be empty), method; comments and the header skipped
+    // Targets list: label, folder, depth, exclude (may be empty), method, split_deeper (optional: folders
+    // of a depth-1 target scanned one level deeper); comments and the header skipped
     targets = channel.fromPath(params.targets)
         .splitCsv(sep: '\t')
         .filter { row -> row[0] && !row[0].startsWith('#') && row[0] != 'label' }
         .map { row ->
             if (row.size() < 5 || !(row[4] in ['find', 'sudo', 'sudo_whole'])) error "Bad line in ${params.targets}: ${row.join(' | ')} (needs label, folder, depth, exclude, method find/sudo/sudo_whole)"
-            tuple(row[0], row[1], row[2], row[3] ?: '-', row[4])
+            def split = row.size() > 5 && row[5] ? row[5] : '-'
+            if (split != '-' && row[4] == 'sudo_whole') error "Bad line in ${params.targets}: split_deeper is not for sudo_whole targets"
+            tuple(row[0], row[1], row[2], row[3] ?: '-', row[4], split)
         }
 
     // Targets you can list are scanned folder by folder; locked ones in one sudo ls pass

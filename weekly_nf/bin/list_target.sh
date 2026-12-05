@@ -4,9 +4,13 @@
 # Nextflow runs one scan_unit.sh task per folder and one 01c_scan_other.sh task per target instead.
 #
 # Usage (Nextflow runs it; STORAGE must be set):
-#   list_target.sh RUN LABEL FOLDER DEPTH EXCLUDE METHOD
+#   list_target.sh RUN LABEL FOLDER DEPTH EXCLUDE METHOD SPLIT
 #     EXCLUDE  comma-separated group or unit folder names to leave out ("-" for none)
 #     METHOD   find (folders you can read) or sudo (each folder scanned with sudo ls)
+#     SPLIT    comma-separated folders of a depth-1 target to scan one level deeper ("-" for none):
+#              each becomes a group of its own (by_group/<name>), each folder in it one scan task, and
+#              files lying directly in it go to the other job. For a folder too big for one task
+#              (/pathology/NGS: 81 M files, 19 h in run 261129). Added for weekly_nf.
 # Writes, in data/scans/RUN/LABEL/ (as 01_scan_jobs.sh did): target.txt, groups.list, groups/<g>.list,
 # not_scanned.tsv, other.list0, and each group's folder.txt. In the task folder: units.tsv
 # (label, group, unit, group folder below STORAGE, folder scanned, sudo 0/1).
@@ -19,10 +23,12 @@ umask 077
 shopt -s nullglob dotglob   # dotglob: the depth-1 job list is groups/..list
 
 # Arguments, and the storage project folder from the environment (set by Nextflow)
-if [[ $# -ne 6 ]]; then echo "Usage: list_target.sh RUN LABEL FOLDER DEPTH EXCLUDE METHOD" >&2; exit 1; fi
-RUN="$1"; L="$2"; ROOT="${3%/}"; DEPTH="$4"; EXCL="$5"; METHOD="$6"
+if [[ $# -ne 7 ]]; then echo "Usage: list_target.sh RUN LABEL FOLDER DEPTH EXCLUDE METHOD SPLIT" >&2; exit 1; fi
+RUN="$1"; L="$2"; ROOT="${3%/}"; DEPTH="$4"; EXCL="$5"; METHOD="$6"; SPLIT="${7// /}"
 STORAGE="${STORAGE:?set STORAGE to the storage project folder}"
 [[ "$EXCL" == - ]] && EXCL=""
+[[ "$SPLIT" == - ]] && SPLIT=""
+if [[ -n "$SPLIT" && "$DEPTH" != 1 ]]; then echo "ERROR: $L: split_deeper is only for depth-1 targets" >&2; exit 1; fi
 if [[ ! "$RUN" =~ ^[0-9]{6}(_[A-Za-z0-9]+)?$ ]]; then echo "ERROR: RUN must be YYMMDD or YYMMDD_name, got: $RUN" >&2; exit 1; fi
 if [[ ! "$L" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || "$ROOT" != /* || ! "$DEPTH" =~ ^[12]$ ]]; then
   echo "ERROR: bad target: $L / $ROOT / $DEPTH (label, full path, depth 1 or 2)" >&2; exit 1
@@ -35,6 +41,9 @@ plain() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 
 # Folders left out on request (the exclude column): a name matches a group or a unit folder
 excluded() { local x=",$EXCL,"; x="${x// /}"; [[ "$x" == *",$1,"* ]]; }
+
+# Folders scanned one level deeper (the split_deeper column): a unit name of a depth-1 target
+deeper() { [[ ",$SPLIT," == *",$1,"* ]]; }
 
 # The target's folder must exist, be a real folder and be listable by you
 if [[ -L "$ROOT" ]]; then echo "ERROR: $L: $ROOT is a link; give the real folder" >&2; exit 1; fi
@@ -62,8 +71,19 @@ enumerate() {
     else printf '%s\0' "$P" >> "$W/other.list0"; printf '%s\tname not plain: scanned whole by the other job\n' "$P" >> "$W/not_scanned.tsv"; fi
   }
 
-  # Groups: the target itself (depth 1), or the folders directly inside it (depth 2)
-  if [[ "$DEPTH" == 1 ]]; then echo . > "$W/groups.list"
+  # Groups: the target itself (depth 1), or the folders directly inside it (depth 2). A depth-1
+  # target's split_deeper folders are groups too; each must be a plain, real folder you can list
+  # (its contents are listed here, as you), else the listing stops.
+  if [[ "$DEPTH" == 1 ]]; then
+    echo . > "$W/groups.list"
+    for N in ${SPLIT//,/ }; do
+      P="$ROOT/$N"
+      if ! plain "$N" || [[ -L "$P" || ! -d "$P" || ! -r "$P" || ! -x "$P" ]]; then
+        echo "ERROR: $L: split_deeper folder $P is not a plain, real folder you can list" >&2; exit 1
+      fi
+      if excluded "$N"; then echo "ERROR: $L: $N is both left out and split deeper" >&2; exit 1; fi
+      echo "$N" >> "$W/groups.list"
+    done
   else
     while IFS= read -r -d '' P; do sort_entry "$P" "$W/groups.list"; done \
       < <(LC_ALL=C find "$ROOT" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
@@ -75,6 +95,8 @@ enumerate() {
     : > "$W/groups/$G.list.tmp"
     while IFS= read -r -d '' P; do
       N="$(basename "$P")"
+      # A folder split deeper is its own group, not a unit of the target
+      if [[ "$G" == . ]] && deeper "$N"; then continue; fi
       if excluded "$N"; then sort_entry "$P" "$W/groups/$G.list.tmp"
       elif plain "$N" && [[ -d "$P" && ! -L "$P" ]]; then printf '%s\n' "$N" >> "$W/groups/$G.list.tmp"
       else sort_entry "$P" "$W/groups/$G.list.tmp"; fi

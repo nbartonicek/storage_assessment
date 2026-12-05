@@ -41,5 +41,5 @@ mv -f "$OUT/summary.tsv.tmp" "$OUT/summary.tsv"
 
 # Headline: any scan with recalls, or with an inconclusive check, is listed
 echo "Recall check of $RUN_DIR ($(date)), $N_SAMPLE stubs per scan"
-awk -F'\t' 'NR > 1 { n++; s += $3; c += $4; r += $5; if ($2 == 2) bad = bad "\n  RECALLS: " $1; if ($2 == 3) inc = inc "\n  inconclusive: " $1 }
+LC_ALL=C awk -F'\t' 'NR > 1 { n++; s += $3; c += $4; r += $5; if ($2 == 2) bad = bad "\n  RECALLS: " $1; if ($2 == 3) inc = inc "\n  inconclusive: " $1 }
             END { printf "  scans: %d, stubs at scan time: %d, re-checked: %d, recalled: %d%s%s\n", n, s, c, r, bad, inc }' "$OUT/summary.tsv"

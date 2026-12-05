@@ -62,7 +62,7 @@ find "$RUN_DIR" -name 'scan_*.tsv.gz' ! -name '._*' -not -path '*/recall_check/*
 
 # Routes: owner, unit folder, Lab/Team folder name. Owners known only by a number are
 # "Unknown (ID n)" in the collation; the owner split names them by the number.
-awk -F'\t' -v OFS='\t' '
+LC_ALL=C awk -F'\t' -v OFS='\t' '
   NR == FNR { root[$1 FS $2 FS $3] = $4; next }
   FNR == 1 { next }
   # Tables from the lab step before 29 Nov end each line in a carriage return: drop it
@@ -74,7 +74,7 @@ cut -f3,4 "$WORK/routes.tsv" | sort -u > "$WORK/lab_names.tsv"
 echo "$(date '+%H:%M') $(wc -l < "$WORK/units.tsv") scanned folders, $(cut -f1 "$WORK/routes.tsv" | sort -u | wc -l) owners routed to $(wc -l < "$WORK/lab_names.tsv") Labs/Teams"
 
 # The header every split file starts with
-FIRST="$(awk -F'\t' 'NR == 2 { print $2; exit }' "$BY_OWNER/owners.tsv")"
+FIRST="$(LC_ALL=C awk -F'\t' 'NR == 2 { print $2; exit }' "$BY_OWNER/owners.tsv")"
 gzip -dc "$BY_OWNER/$FIRST" | head -1 | gzip > "$WORK/header.gz"
 
 # Step 1: every owner file -> one piece per Lab/Team (deepest matching unit folder; files under
@@ -83,7 +83,7 @@ piece() {
   local O="$1" F="$2" SAFE
   set -o pipefail
   SAFE="$(echo "$O" | sed 's/[^A-Za-z0-9._-]/_/g')"
-  gzip -dc "$BY_OWNER/$F" | awk -F'\t' -v o="$O" -v safe="$SAFE" -v w="$WORK" -v routes="$WORK/routes.tsv" '
+  gzip -dc "$BY_OWNER/$F" | LC_ALL=C awk -F'\t' -v o="$O" -v safe="$SAFE" -v w="$WORK" -v routes="$WORK/routes.tsv" '
     BEGIN {
       key = o; if (key ~ /^Unknown \(ID [0-9]+\)$/) gsub(/[^0-9]/, "", key)
       while ((getline line < routes) > 0) { split(line, a, "\t"); if (a[1] != key) continue
@@ -103,12 +103,12 @@ piece() {
     || { echo "ERROR: could not split owner $O" >&2; return 1; }
 }
 export -f piece; export WORK BY_OWNER
-awk -F'\t' 'NR > 1 { print $1 "\t" $2 }' "$BY_OWNER/owners.tsv" | tr '\n' '\0' \
+LC_ALL=C awk -F'\t' 'NR > 1 { print $1 "\t" $2 }' "$BY_OWNER/owners.tsv" | tr '\n' '\0' \
   | xargs -0 -r -n 1 -P "$THREADS" bash -c 'IFS=$'"'"'\t'"'"' read -r o f <<< "$0"; piece "$o" "$f"' \
   || { echo "ERROR: some owners could not be split (see above); nothing was replaced" >&2; exit 1; }
 
 # Files and bytes per Lab/Team, with its name
-cat "$WORK"/counts/*.tsv | awk -F'\t' -v OFS='\t' '
+cat "$WORK"/counts/*.tsv | LC_ALL=C awk -F'\t' -v OFS='\t' '
   NR == FNR { name[$1] = $2; next }
   { n[$1] += $2; b[$1] += $3 }
   END { for (d in n) printf "%s\t%s.tsv.gz\t%d\t%.0f\n", (d in name ? name[d] : "Orphaned (no group leader)"), d, n[d], b[d] }' \

@@ -61,7 +61,7 @@ if [[ "${1:-}" == --test ]]; then
 
   # The same folder three ways: find as you (the reference), sudo ls converted, and the folder lists
   find "$F" \( -name .snapshot -o -name .snapshots -o -name '~snapshot' -o -name .zfs \) -prune -o -type f -printf "$FMT" 2> "$T/find_errors.log" \
-    | awk -F'\t' -v OFS='\t' '{ $3 = int($3); print }' | LC_ALL=C sort > "$T/find.tsv"
+    | LC_ALL=C awk -F'\t' -v OFS='\t' '{ $3 = int($3); print }' | LC_ALL=C sort > "$T/find.tsv"
   : > "$T/ls_entries.list0"
   root_ls "$F" 2> "$T/ls_errors.log" | LC_ALL=C awk -v ROOT="$F" -v DEPTH=2 -v ENTRIES="$T/ls_entries.list0" -f "$CONVERT" 2> "$T/convert_errors.log" \
     | LC_ALL=C sort > "$T/ls.tsv"
@@ -138,9 +138,9 @@ while IFS=$'\t' read -r -d '' Y P; do
 done < "$WORK/entries.list0"
 LC_ALL=C sort -u -o "$WORK/groups.list" "$WORK/groups.list"
 # A unit inside an odd-named group belongs to _other; keep only units of listed groups
-awk -F'\t' 'FILENAME == ARGV[1] { g[$1] = 1; next } ($1 in g)' "$WORK/groups.list" "$WORK/units.tsv" | LC_ALL=C sort -u > "$WORK/units.ok"
+LC_ALL=C awk -F'\t' 'FILENAME == ARGV[1] { g[$1] = 1; next } ($1 in g)' "$WORK/groups.list" "$WORK/units.tsv" | LC_ALL=C sort -u > "$WORK/units.ok"
 mv "$WORK/units.ok" "$WORK/units.tsv"
-while IFS= read -r G; do awk -F'\t' -v g="$G" '$1 == g { print $2 }' "$WORK/units.tsv" > "$WORK/groups/$G.list"; done < "$WORK/groups.list"
+while IFS= read -r G; do LC_ALL=C awk -F'\t' -v g="$G" '$1 == g { print $2 }' "$WORK/units.tsv" > "$WORK/groups/$G.list"; done < "$WORK/groups.list"
 : > "$WORK/other.list0"
 echo "$(date '+%H:%M') $(wc -l < "$WORK/units.tsv" | tr -d ' ') folder(s) in $(wc -l < "$WORK/groups.list" | tr -d ' ') group(s)"
 

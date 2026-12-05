@@ -48,7 +48,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Keep only files that were stubs at scan time
 if [[ "$SCAN" == *.gz ]]; then reader=(gzip -dc "$SCAN"); else reader=(cat "$SCAN"); fi
-"${reader[@]}" | awk -F'\t' -v min="$STUB_MIN_BYTES" -v frac="$STUB_ALLOC_FRAC" \
+"${reader[@]}" | LC_ALL=C awk -F'\t' -v min="$STUB_MIN_BYTES" -v frac="$STUB_ALLOC_FRAC" \
   'NR > 1 && $1 >= min && $2 * 512 < frac * $1' > "$TMP/stubs_all.tsv"
 n_stubs=$(wc -l < "$TMP/stubs_all.tsv")
 if [[ $n_stubs -eq 0 ]]; then
@@ -69,11 +69,11 @@ n_check=$(wc -l < "$TMP/stubs.tsv")
 STAT=(stat); [[ "${RECALL_SUDO:-0}" == 1 ]] && STAT=(sudo -n /usr/bin/stat)
 # stat the sampled files again (path is the last column of the scan).
 # %s size, %b blocks, %B block size, %Y mtime, %n path. --printf so \t works.
-awk -F'\t' '{ print $NF }' "$TMP/stubs.tsv" | tr '\n' '\0' \
+LC_ALL=C awk -F'\t' '{ print $NF }' "$TMP/stubs.tsv" | tr '\n' '\0' \
   | xargs -0 -r "${STAT[@]}" --printf '%s\t%b\t%B\t%Y\t%n\n' > "$TMP/now.tsv" 2> "$TMP/stat_err"
 
 # Sanity check on the stat output
-if [[ -s "$TMP/now.tsv" ]] && ! awk -F'\t' 'NF != 5 { exit 1 }' "$TMP/now.tsv"; then
+if [[ -s "$TMP/now.tsv" ]] && ! LC_ALL=C awk -F'\t' 'NF != 5 { exit 1 }' "$TMP/now.tsv"; then
   echo "ERROR: unexpected stat output (not 5 tab-separated columns), first line:" >&2
   head -1 "$TMP/now.tsv" >&2
   exit 3
@@ -85,7 +85,7 @@ fi
 #   recalled  allocation now >= 10% of size
 #   stubbed   still archived
 # Files are matched by name rather than FNR == NR, which fails if now.tsv is empty.
-awk -F'\t' -v OFS='\t' -v frac="$STUB_ALLOC_FRAC" '
+LC_ALL=C awk -F'\t' -v OFS='\t' -v frac="$STUB_ALLOC_FRAC" '
   FILENAME == ARGV[1] { size[$5] = $1; alloc[$5] = $2 * $3; mt[$5] = $4; next }
   {
     p = $NF
@@ -100,12 +100,12 @@ awk -F'\t' -v OFS='\t' -v frac="$STUB_ALLOC_FRAC" '
 {
   printf 'status\tsize_bytes\talloc_bytes_at_scan\talloc_bytes_now\tpath\n'
   for s in recalled modified missing stubbed; do
-    awk -F'\t' -v s="$s" '$1 == s' "$TMP/classified.tsv"
+    LC_ALL=C awk -F'\t' -v s="$s" '$1 == s' "$TMP/classified.tsv"
   done
 } > "$OUT"
 
 # Summary
-count() { awk -F'\t' -v s="$1" '$1 == s' "$TMP/classified.tsv" | wc -l; }
+count() { LC_ALL=C awk -F'\t' -v s="$1" '$1 == s' "$TMP/classified.tsv" | wc -l; }
 n_recalled=$(count recalled)
 echo "Recall check of $SCAN  ($(date))"
 echo "  stubbed at scan time:  $n_stubs"

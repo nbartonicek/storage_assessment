@@ -55,7 +55,7 @@ one() {
   else echo "ERROR: unexpected scan location: $REL" >&2; return 1; fi
   ID="$(dirname "$REL" | tr '/' '+')"
   [[ -s "$OUT/parts/$ID.tsv" && "$OUT/parts/$ID.tsv" -nt "$SCAN" ]] && return 0
-  gzip -dc "$SCAN" | awk -v TARGET="$T" -v GROUP="$G" -v UNIT="$U" -v BAD="$OUT/parts/$ID.bad" -f "$AWK" > "$OUT/parts/$ID.tsv.tmp" \
+  gzip -dc "$SCAN" | LC_ALL=C awk -v TARGET="$T" -v GROUP="$G" -v UNIT="$U" -v BAD="$OUT/parts/$ID.bad" -f "$AWK" > "$OUT/parts/$ID.tsv.tmp" \
     && mv -f "$OUT/parts/$ID.tsv.tmp" "$OUT/parts/$ID.tsv" || { echo "ERROR: could not aggregate $SCAN" >&2; return 1; }
 }
 export -f one

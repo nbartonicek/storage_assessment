@@ -70,7 +70,7 @@ export RUN_DIR WORK
 piece() {
   local S="$1" ID
   ID="$(dirname "${S#$RUN_DIR/}" | tr '/' '+')"
-  gzip -dc "$S" | tail -n +2 | awk -F'\t' -v OFS='\t' -v w="$WORK" -v id="$ID" '
+  gzip -dc "$S" | tail -n +2 | LC_ALL=C awk -F'\t' -v OFS='\t' -v w="$WORK" -v id="$ID" '
     NF < 7 { bad++; next }
     {
       o = $6; safe = o; gsub(/[^A-Za-z0-9._-]/, "_", safe); if (safe == "") safe = "_none_"
@@ -92,7 +92,7 @@ tr '\n' '\0' < "$WORK/scans.use" | xargs -0 -r -n 1 -P "$THREADS" bash -c 'piece
   || { echo "ERROR: some scans could not be split (see above); nothing was replaced" >&2; exit 1; }
 
 # Files and bytes per owner over all scans
-cat "$WORK"/counts/*.tsv | awk -F'\t' -v OFS='\t' '{ n[$1] += $3; b[$1] += $4; name[$1] = $2 }
+cat "$WORK"/counts/*.tsv | LC_ALL=C awk -F'\t' -v OFS='\t' '{ n[$1] += $3; b[$1] += $4; name[$1] = $2 }
   END { for (s in n) printf "%s\t%s.tsv.gz\t%d\t%.0f\n", name[s], s, n[s], b[s] }' \
   | sort -t$'\t' -k4,4nr > "$WORK/owners.body"
 echo "$(date '+%H:%M') split into $(wc -l < "$WORK/owners.body") owners; joining their pieces"

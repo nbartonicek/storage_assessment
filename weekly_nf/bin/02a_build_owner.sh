@@ -46,7 +46,7 @@ REPO="$STORAGE/data/repository/repo_fastqs_hashed_archive_$RUN.tsv.gz"
 [[ -f "$REPO" ]] || REPO="$STORAGE/data/repository/repo_fastqs_hashed_2026-11-03.tsv.gz"
 REPO="${REPO_LIST:-$REPO}"
 PEOPLE="${PEOPLE:-$STORAGE/data/people/$RUN/people.tsv}"
-LINE="$(awk -v n=$((TASK + 1)) 'NR == n' "$LIST")"
+LINE="$(LC_ALL=C awk -v n=$((TASK + 1)) 'NR == n' "$LIST")"
 IFS=$'\t' read -r OWNER FILE FILES BYTES DIR <<< "$LINE"
 if [[ ! "$DIR" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then echo "ERROR: task $TASK: not a plain folder name: $DIR" >&2; exit 1; fi
 SPLIT="$SPLIT_DIR/$FILE"
@@ -65,7 +65,7 @@ rm -f "$DEST/build_error.txt"
 
 # The owner's volumes, largest first: /<top folder>, or /scratch/<second folder> for /scratch.
 # Columns of the split file: size, alloc_blocks, mtime, inode, nlinks, owner, path (7th onwards)
-gzip -dc "$SPLIT" | awk -F'\t' 'NR > 1 { n = split($7, a, "/"); if (n < 3) next
+gzip -dc "$SPLIT" | LC_ALL=C awk -F'\t' 'NR > 1 { n = split($7, a, "/"); if (n < 3) next
     v = "/" a[2]; if (a[2] == "scratch" && n > 3) v = v "/" a[3]
     b[v] += $1; c[v]++ }
   END { for (v in b) printf "%s\t%d\t%.0f\n", v, c[v], b[v] }' | sort -t$'\t' -k3,3nr > "$DEST/volumes.tsv"
@@ -94,13 +94,13 @@ if ! REPO_FILE="$REPO" REGISTER=none Rscript "$SCRIPTS/build_tabs.R" "$SPLIT" "$
 fi
 
 # The rules version, for the page note
-RULES_V="$(awk '/^version:/ { print $2; exit }' "$BUILD/rules/cleanup_rules.yaml")"
+RULES_V="$(LC_ALL=C awk '/^version:/ { print $2; exit }' "$BUILD/rules/cleanup_rules.yaml")"
 # The person's name from the AD snapshot, if there is one (a Lab/Team page: its name)
 if [[ "$KIND" == lab ]]; then
   TITLE="$OWNER"
   NOTE="Files of this Lab/Team in full scan $RUN, cleanup rules $RULES_V: files owned by its people, and Core Bioinformatics files in its folders. Tabs: all volumes together, then each volume."
 else
-  NAME="$(awk -F'\t' -v k="$OWNER" 'NR > 1 && $1 == k && $7 != "" { print $7; exit }' "$PEOPLE" 2> /dev/null)"
+  NAME="$(LC_ALL=C awk -F'\t' -v k="$OWNER" 'NR > 1 && $1 == k && $7 != "" { print $7; exit }' "$PEOPLE" 2> /dev/null)"
   TITLE="${NAME:+$NAME ($OWNER)}"; TITLE="${TITLE:-$OWNER}"
   NOTE="Files owned by this account in full scan $RUN, cleanup rules $RULES_V. Tabs: all volumes together, then each volume."
 fi
@@ -113,7 +113,7 @@ fi
 # index.html: volume tabs on top, and within each tab a switch between the overview (with the
 # time view) and the cart page. Pages load only when their tab is opened.
 TAB_JS=""; for t in "${TABS[@]}"; do TAB_JS+="[\"${t%%|*}\",\"${t#*|}\"],"; done
-SIZES="$(awk -F'\t' '{ printf "\"%s\":%s,", $1, $3 }' "$DEST/volumes.tsv")"
+SIZES="$(LC_ALL=C awk -F'\t' '{ printf "\"%s\":%s,", $1, $3 }' "$DEST/volumes.tsv")"
 cat > "$DEST/index.html" <<HTML
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

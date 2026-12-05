@@ -38,7 +38,7 @@ if [[ "${1:-}" == --compare ]]; then
   T="$STORAGE_DIR/data/tests/01b_compare_$(date +%Y%m%d_%H%M%S)"
   bash "$0" -o "$T/find" "$2" > /dev/null || exit 1
   bash "$0" -o "$T/sudo_ls" -s "$2" > /dev/null || exit 1
-  norm() { gzip -dc "$1" | awk -F'\t' -v OFS='\t' 'NR > 1 { $3 = int($3); print }' | LC_ALL=C sort; }
+  norm() { gzip -dc "$1" | LC_ALL=C awk -F'\t' -v OFS='\t' 'NR > 1 { $3 = int($3); print }' | LC_ALL=C sort; }
   norm "$T"/find/scan_*.tsv.gz > "$T/find.tsv"; norm "$T"/sudo_ls/scan_*.tsv.gz > "$T/sudo_ls.tsv"
   diff "$T/find.tsv" "$T/sudo_ls.tsv" > "$T/files.diff"; D=$?
   echo "find: $(wc -l < "$T/find.tsv") files, sudo ls: $(wc -l < "$T/sudo_ls.tsv") files, differing lines: $(grep -c '^[<>]' "$T/files.diff")"

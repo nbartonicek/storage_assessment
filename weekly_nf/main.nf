@@ -558,6 +558,86 @@ process BUILD_PAGE {
     """
 }
 
+// Very large pages (over params.tab_page_files files) are built a tab at a time, each tab its own task,
+// so the volume tabs build side by side and each reads only its volume's lines. First the page's tabs
+// and each one's memory (as the page plan: 10 GB per million files plus 4, or 2 GB per million plus 16
+// when the whole split's small files are combined, in doubling steps from 16 GB)
+process PAGE_TABS {
+    tag "${kind} ${name}"
+
+    input:
+    tuple val(kind), val(index), val(mem), val(name), val(files)
+
+    output:
+    tuple val(kind), val(index), val(name), path('tabs_mem.tsv')
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    RUN='${params.run}' TASK=${index} KIND=${kind} PEOPLE='${params.people}' REBUILD=1 LIST_TABS=1 bash '${projectDir}/bin/02a_build_owner.sh' > tabs.tsv
+    LC_ALL=C awk -F'\t' -v OFS='\t' -v all=${files} -v la=\${LUMP_ABOVE:-5000000} -v per=\${GB_PER_M:-10} -v lp=\${LUMP_GB_PER_M:-2} -v max=${params.page_max_gb} '
+      { need = (all > la) ? \$2 / 1e6 * lp + 16 : \$2 / 1e6 * per + 4; m = 16; while (m < need) m *= 2; if (m > max) m = max
+        print \$1, m, \$2 }' tabs.tsv > tabs_mem.tsv
+    echo "${name}: \$(wc -l < tabs_mem.tsv | tr -d ' ') tabs"
+    """
+
+    stub:
+    """
+    printf 'total\t128\t${files}\nvolume_a\t64\t1000\n' > tabs_mem.tsv
+    """
+}
+
+// One tab of a very large page; memory, partition and retries as BUILD_PAGE
+process BUILD_TAB {
+    tag "${kind} ${name} ${tab}"
+    maxForks params.page_forks
+    memory { "${mem * task.attempt} GB" }
+    queue { mem * task.attempt > 64 || (files as long) > params.long_page_files || task.attempt > 1 ? 'rhel_long' : 'rhel_short' }
+    time { mem * task.attempt > 64 || (files as long) > params.long_page_files || task.attempt > 1 ? '3d' : '8h' }
+    errorStrategy { task.attempt < 2 ? 'retry' : 'ignore' }
+    maxRetries 1
+
+    input:
+    tuple val(kind), val(index), val(name), val(tab), val(mem), val(files)
+
+    output:
+    val name
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    RUN='${params.run}' TASK=${index} KIND=${kind} PEOPLE='${params.people}' REBUILD=1 TAB='${tab}' bash '${projectDir}/bin/02a_build_owner.sh'
+    """
+
+    stub:
+    """
+    echo "stub: would build tab ${tab} of ${kind} ${name} (${files} files, ${mem} GB)"
+    """
+}
+
+// A tab-by-tab page's index.html, once every tab task has ended (a tab that failed is named in the
+// page's build_error.txt)
+process PAGE_ASSEMBLE {
+    tag "${kind} ${name}"
+
+    input:
+    tuple val(kind), val(index), val(mem), val(name), val(files), val(tabs_done)
+
+    output:
+    val name
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    RUN='${params.run}' TASK=${index} KIND=${kind} PEOPLE='${params.people}' REBUILD=1 INDEX_ONLY=1 bash '${projectDir}/bin/02a_build_owner.sh'
+    """
+
+    stub:
+    """
+    echo "stub: would write the index of ${kind} ${name}"
+    """
+}
+
 // The index of all pages (Labs/Teams with their people and links). The lab step runs again first, now
 // that the pages exist, so the index shows each person's green / amber / red.
 process PAGES_INDEX {
@@ -736,10 +816,16 @@ workflow PAGES_STAGE {
     // (a stub run makes none of them, so it doesn't check)
     if (!workflow.stubRun) need.each { f -> if (!file("${params.storage}/${f}").exists()) error "Stage scan of run ${params.run} has not finished: ${f} not found" }
 
-    // Plan each kind, build every page, then the index once all pages are done
+    // Plan each kind, build every page (very large ones a tab at a time, then their index), then the
+    // index of all pages once all are done
     plans = PLAN_PAGES(channel.of('owner', 'lab'))
-    pages = plans.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1] as int, r[2] as int, r[3], r[4]) }
-    built = BUILD_PAGE(pages)
+    pages = plans.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1] as int, r[2] as int, r[3], r[4] as long) }
+    whole = pages.filter { p -> p[4] <= params.tab_page_files }
+    by_tab = pages.filter { p -> p[4] > params.tab_page_files }
+    tabs = PAGE_TABS(by_tab).flatMap { kind, index, name, f ->
+        f.readLines().findAll { l -> l }.collect { l -> def t = l.split('\t'); tuple(kind, index, name, t[0], t[1] as int, t[2] as long) } }
+    tabs_done = BUILD_TAB(tabs).collect().ifEmpty([]).map { x -> x.size() }
+    built = BUILD_PAGE(whole).mix(PAGE_ASSEMBLE(by_tab.combine(tabs_done)))
     done = built.collect().ifEmpty([]).map { x -> x.size() }
     PAGES_INDEX(done)
 

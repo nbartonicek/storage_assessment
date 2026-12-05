@@ -1,4 +1,5 @@
-# Frozen copy for weekly_nf (from scripts/owner_pages_v2/tabs_lib.R), unchanged.
+# Frozen copy for weekly_nf (from scripts/owner_pages_v2/tabs_lib.R); added for weekly_nf (5 Dec 2026):
+# read_scan_chunked(), for very large splits and for one tab of a page built as its own task.
 # Single-pass versions of the frozen 0.7.0 page builders (reports/<RUN>/_build/scripts), for
 # build_tabs.R. The frozen files are sourced and used unchanged; the code below is their own,
 # taken apart so that one R run can build every tab of a person:
@@ -100,6 +101,73 @@ lump_small <- function(s, rules, rules_raw, mb = 1) {
   cols <- names(s)
   out <- rbind(s[-lump], G[, ..cols])
   out
+}
+
+# Very large splits, and one tab of a page built on its own (weekly_nf, 5 Dec 2026): the scan is read
+# a piece at a time (chunk_lines lines), keeping only lines under `root` ("" or "/" = all), and with
+# lump = TRUE each piece's small files are combined (lump_small) before the next is read, so memory
+# holds one raw piece plus what is left of the others, not the whole split (bioinf's 83 M lines in run
+# 261129). Combined rows of the same folder, type, owner, year and archived status from different pieces
+# are then merged, so the result is the same rows as lump_small on the whole scan. Lines are joined and
+# bytes fixed as read_scan() does; hard links count once: a line with more than one link is left out
+# when an earlier line with more than one link had the same inode (read_scan compares against every
+# earlier line, which only differs for inode numbers shared across volumes).
+read_scan_chunked <- function(scan, root = "", chunk_lines = 5e6, lump = FALSE, rules = NULL, rules_raw = NULL, mb = 1) {
+  if (!file.exists(scan)) stop("scan file not found: ", scan)
+  con <- gzfile(scan); header <- strsplit(readLines(con, n = 1), "\t", fixed = TRUE)[[1]]; close(con)
+  root <- sub("/+$", "", root)
+  # Decompress once into pieces of chunk_lines lines, each with the header, on local disk: lines whose
+  # name held a tab joined back (as read_scan), lines outside root left out
+  tmp <- tempfile("scan_pieces_"); dir.create(tmp); on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  split <- paste0("LC_ALL=C awk -F'\\t' -v OFS='\\t' -v root=", shQuote(root), " -v n=", format(chunk_lines, scientific = FALSE),
+                  " -v d=", shQuote(tmp), " '",
+                  "NR==1{w=NF; hdr=$0; next} ",
+                  "NF<w{bad++; next} ",
+                  "NF>w{p=$w; for(i=w+1;i<=NF;i++) p=p \" \" $i; l=\"\"; for(i=1;i<w;i++) l=l $i OFS; $0=l p} ",
+                  "root!=\"\" && index($w, root \"/\")!=1 {next} ",
+                  "k%n==0{if(f) close(f); f=sprintf(\"%s/p%06d.tsv\", d, k/n); print hdr > f} ",
+                  "{print > f; k++} ",
+                  "END{if(bad>0) printf \"%d scan lines left out\\n\", bad > \"/dev/stderr\"}'")
+  if (system(paste("gzip -dc", shQuote(scan), "|", split)) != 0) stop("could not read ", scan)
+  pieces <- sort(list.files(tmp, pattern = "^p[0-9]+[.]tsv$", full.names = TRUE))
+  if (!length(pieces)) stop("no scanned file is under ", if (nzchar(root)) root else "/")
+  seen <- numeric(0)
+  out <- vector("list", length(pieces))
+  for (i in seq_along(pieces)) {
+    s <- fread(pieces[i], sep = "\t", quote = "",
+               colClasses = list(character = intersect(c("path", "owner"), header), numeric = intersect(c("size_bytes", "alloc_blocks"), header)), integer64 = "double")
+    unlink(pieces[i])
+    bad <- !validUTF8(s$path)
+    if (any(bad)) s[bad, path := iconv(path, "UTF-8", "UTF-8", sub = "byte")]
+    if ("inode" %in% names(s)) {
+      multi <- !is.na(s$inode) & s$nlinks > 1
+      drop <- multi & (duplicated(s$inode) | s$inode %in% seen)
+      seen <- c(seen, unique(s$inode[multi & !drop]))
+      s <- s[!drop]
+    }
+    out[[i]] <- if (lump) lump_small(s, rules, rules_raw, mb) else s
+    rm(s); invisible(gc())
+  }
+  s <- rbindlist(out, use.names = TRUE, fill = TRUE); rm(out)
+  if (!lump) return(s)
+
+  # Combined rows of the same folder, type, owner, year and archived status from different pieces: one
+  # row, named and numbered as lump_small names them
+  cmb <- which(s$inode < 0)
+  if (length(cmb)) {
+    G <- s[cmb, .(size_bytes, alloc_blocks, mtime_epoch, owner, stubbed, n_files, dir = dirname(path),
+                  ext = sub("^.*MB\\]", "", basename(path)),
+                  year = as.integer(format(as.POSIXct(mtime_epoch, origin = "1970-01-01"), "%Y")))]
+    G <- G[, .(size_bytes = sum(size_bytes), alloc_blocks = sum(alloc_blocks), mtime_epoch = max(mtime_epoch),
+               n_files = sum(n_files)), by = .(dir, ext, owner, year, stubbed)]
+    G[, path := sprintf("%s/[%s files under %s MB]%s", dir, format(n_files, big.mark = ",", trim = TRUE), mb, ext)]
+    G[, `:=`(inode = -seq_len(.N), nlinks = 1L)]
+    cols <- names(s)
+    s <- rbind(s[-cmb], G[, ..cols])
+    cat(sprintf("%d pieces: %s combined rows after merging, %s lines in all\n", length(pieces),
+                format(nrow(G), big.mark = ","), format(nrow(s), big.mark = ",")))
+  }
+  s
 }
 
 # Classify the files under scan_root, exactly as load_classified() does after reading.

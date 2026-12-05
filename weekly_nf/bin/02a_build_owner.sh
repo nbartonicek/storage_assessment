@@ -23,6 +23,15 @@
 #
 # KIND=lab builds a Lab/Team page the same way instead (submitted by 02_lab_pages.sbatch in this folder):
 # the list is reports/<RUN>/lab_pages/labs.tsv, the split data/by_lab/<RUN>, the pages reports/<RUN>/lab_pages.
+#
+# Added for weekly_nf (5 Dec 2026), for very large pages built a tab at a time (each tab its own task):
+#   LIST_TABS=1   only work out the tabs (volumes.tsv, tabs.tsv) and print one line per tab: label, files
+#   TAB=label     build only that tab (its messages in build_messages_<label>.txt, a failure in
+#                 build_error_<label>.txt); index.html is left to the INDEX_ONLY step
+#   INDEX_ONLY=1  only write index.html, once every tab is built (a tab that failed is named in
+#                 build_error.txt)
+# The split's file count goes to build_tabs.R (SPLIT_FILES), which reads a split over its lumping limit
+# in pieces.
 
 set -uo pipefail
 umask 077
@@ -61,14 +70,19 @@ done
 # Pages already built are kept, unless REBUILD is set
 if [[ -z "${REBUILD:-}" && -f "$DEST/index.html" ]]; then echo "$OWNER: pages up to date, skipping"; exit 0; fi
 mkdir -p "$DEST" || exit 1
-rm -f "$DEST/build_error.txt"
+TAB="${TAB:-}"
+# A whole build (or the start of a tab-by-tab one) clears old errors; one tab clears only its own
+if [[ -n "$TAB" ]]; then rm -f "$DEST/build_error_$TAB.txt"; elif [[ -z "${INDEX_ONLY:-}" ]]; then rm -f "$DEST"/build_error*.txt; fi
 
 # The owner's volumes, largest first: /<top folder>, or /scratch/<second folder> for /scratch.
-# Columns of the split file: size, alloc_blocks, mtime, inode, nlinks, owner, path (7th onwards)
+# Columns of the split file: size, alloc_blocks, mtime, inode, nlinks, owner, path (7th onwards).
+# A tab or index task reuses those of the tab list step when they are newer than the split.
+if [[ ( -n "$TAB" || -n "${INDEX_ONLY:-}" ) && -s "$DEST/volumes.tsv" && "$DEST/volumes.tsv" -nt "$SPLIT" ]]; then :; else
 gzip -dc "$SPLIT" | LC_ALL=C awk -F'\t' 'NR > 1 { n = split($7, a, "/"); if (n < 3) next
     v = "/" a[2]; if (a[2] == "scratch" && n > 3) v = v "/" a[3]
     b[v] += $1; c[v]++ }
   END { for (v in b) printf "%s\t%d\t%.0f\n", v, c[v], b[v] }' | sort -t$'\t' -k3,3nr > "$DEST/volumes.tsv"
+fi
 if [[ ! -s "$DEST/volumes.tsv" ]]; then echo "$OWNER: no files" > "$DEST/build_note.txt"; echo "$OWNER: no files, no pages"; exit 0; fi
 
 # The tabs: one per volume (folders under the volume are the projects); with several volumes, also
@@ -83,14 +97,37 @@ NV=$(wc -l < "$DEST/volumes.tsv" | tr -d ' ')
     TABS+=("$L|$V")
   done < "$DEST/volumes.tsv"; } > "$DEST/tabs.tsv"
 
-# Build every tab in one R run, from the frozen builders' folder (rules, templates, functions).
-# On failure the first error goes to build_error.txt, as in v1; all messages stay in build_messages.txt.
-cd "$BUILD/scripts" || exit 1
-echo "$(date '+%F %H:%M') $OWNER: building ${#TABS[@]} tab(s) from $FILES files"
-if ! REPO_FILE="$REPO" REGISTER=none Rscript "$SCRIPTS/build_tabs.R" "$SPLIT" "$DEST/tabs.tsv" "$DEST" "$OWNER" 2> "$DEST/build_messages.txt"; then
-  grep -h -m1 -A1 '^Error' "$DEST/build_messages.txt" 2> /dev/null | tr '\n\t' '  ' > "$DEST/build_error.txt"
-  [[ -s "$DEST/build_error.txt" ]] || tail -3 "$DEST/build_messages.txt" | tr '\n\t' '  ' > "$DEST/build_error.txt"
-  echo "ERROR: $OWNER: $(cat "$DEST/build_error.txt")" >&2; exit 1
+# LIST_TABS: the tabs and their files (the Total: all of them), for the tab-by-tab build; nothing built
+if [[ -n "${LIST_TABS:-}" ]]; then
+  [[ "$NV" -gt 1 ]] && printf 'total\t%s\n' "$FILES"
+  while IFS=$'\t' read -r V C B; do printf '%s\t%s\n' "$(echo "${V#/}" | tr '/' '_')" "$C"; done < "$DEST/volumes.tsv"
+  exit 0
+fi
+
+# Build every tab in one R run (or only TAB), from the frozen builders' folder (rules, templates,
+# functions). On failure the first error goes to build_error.txt (build_error_<TAB>.txt), as in v1;
+# all messages stay in build_messages.txt (build_messages_<TAB>.txt). INDEX_ONLY builds nothing here.
+SFX="${TAB:+_$TAB}"
+if [[ -z "${INDEX_ONLY:-}" ]]; then
+  cd "$BUILD/scripts" || exit 1
+  echo "$(date '+%F %H:%M') $OWNER: building ${TAB:-${#TABS[@]} tab(s)} from $FILES files"
+  if ! TAB="$TAB" SPLIT_FILES="$FILES" REPO_FILE="$REPO" REGISTER=none Rscript "$SCRIPTS/build_tabs.R" "$SPLIT" "$DEST/tabs.tsv" "$DEST" "$OWNER" 2> "$DEST/build_messages$SFX.txt"; then
+    grep -h -m1 -A1 '^Error' "$DEST/build_messages$SFX.txt" 2> /dev/null | tr '\n\t' '  ' > "$DEST/build_error$SFX.txt"
+    [[ -s "$DEST/build_error$SFX.txt" ]] || tail -3 "$DEST/build_messages$SFX.txt" | tr '\n\t' '  ' > "$DEST/build_error$SFX.txt"
+    echo "ERROR: $OWNER${TAB:+ tab $TAB}: $(cat "$DEST/build_error$SFX.txt")" >&2; exit 1
+  fi
+  # One tab: the index is the INDEX_ONLY step's
+  if [[ -n "$TAB" ]]; then echo "$OWNER: built tab $TAB in $DEST/$TAB"; exit 0; fi
+else
+  # Every tab must have its pages; the ones that don't are named in build_error.txt (index.html is
+  # still written, so the built tabs can be opened)
+  MISSING=""
+  for t in "${TABS[@]}"; do [[ -f "$DEST/${t%%|*}/cart.html" ]] || MISSING+=" ${t%%|*}"; done
+  if [[ -n "$MISSING" ]]; then echo "tabs not built:$MISSING (see build_error_<tab>.txt)" > "$DEST/build_error.txt"; fi
+  # The note on combined small files: the Total's, or the only tab's
+  rm -f "$DEST/lumped.txt"
+  if [[ -f "$DEST/lumped_total.txt" ]]; then cp "$DEST/lumped_total.txt" "$DEST/lumped.txt"
+  elif [[ "$NV" -eq 1 && -f "$DEST/lumped_${TABS[0]%%|*}.txt" ]]; then cp "$DEST/lumped_${TABS[0]%%|*}.txt" "$DEST/lumped.txt"; fi
 fi
 
 # The rules version, for the page note

@@ -29,6 +29,8 @@ TIB <- 1024^4
 ST <- if (nzchar(params$storage)) params$storage else
   normalizePath(file.path(dirname(knitr::current_input(dir = TRUE)), "..", ".."))
 R  <- file.path(ST, "reports", params$run)
+# The rules version the run's pages were built with (its frozen copy in reports/<RUN>/_build)
+RV <- sub("^version:[[:space:]]*", "", grep("^version:", readLines(file.path(R, "_build", "rules", "cleanup_rules.yaml")), value = TRUE)[1])
 O  <- file.path(R, "people_by_lab", "tables")
 rd <- function(f) if (file.exists(f)) read_tsv(f, comment = "#", col_types = cols(.default = "c"), na = "") else NULL
 
@@ -69,7 +71,7 @@ ppl <- totals %>% left_join(pages, by = c("owner" = "key")) %>% left_join(rc, by
          Pages = ifelse(!is.na(dir) & built, sprintf('<a href="%s/index.html">open</a>', dir), "not built"))
 ```
 
-This page links every storage page of full scan **`r params$run`** (cleanup rules 0.7.0): one per
+This page links every storage page of full scan **`r params$run`** (cleanup rules `r RV`): one per
 **Lab/Team** (all its people's files together) and one per **person** (the files they own). Each page
 has a tab for all volumes together and one per volume, each with an overview (by time) and a cart.
 The Lab/Team of a person is the one from the people-by-lab report. A Lab/Team page also holds the
@@ -97,7 +99,7 @@ datatable(labs %>% select(Lab, `Lab page`, `Lab page TiB`, People, `People TiB`,
   "Labs/Teams, alphabetically (the two groups without a Lab/Team last). One row per Lab/Team (n = ", nrow(labs), "). ",
   "Lab page = its storage page, all its files together (people's files plus Core Bioinformatics files in its folders); ",
   "Lab page TiB = data on that page. People = file owners assigned to it (click to jump to them); People TiB = their data. ",
-  "Assessed % = share of People TiB whose owners have pages; Green/Amber/Red % = shares of the assessed data, rules 0.7.0. ",
+  "Assessed % = share of People TiB whose owners have pages; Green/Amber/Red % = shares of the assessed data, rules ", RV, ". ",
   "Scan ", params$run, "; sources: reports/", params$run, "/people_by_lab/tables/people_totals.tsv, rule_colours.tsv, ",
   "lab_pages/labs.tsv."))))
 ```
@@ -112,7 +114,7 @@ datatable(ppl %>% arrange(desc(TiB)) %>% select(Name, Account, `Lab/Team` = lab,
   "Everyone who owns files in the scan, largest first (type in the boxes to search by name, account or UID). ",
   "One row per file owner (n = ", nrow(ppl), "); Account = the username, or 'Unknown (ID n)' for accounts the cluster ",
   "no longer knows (the page folder is then the number); State from AD; TiB = all their data; Green/Amber/Red % = ",
-  "shares of their data, rules 0.7.0; Pages = their storage pages. Scan ", params$run,
+  "shares of their data, rules ", RV, "; Pages = their storage pages. Scan ", params$run,
   "; source: reports/", params$run, "/people_by_lab/tables/people_totals.tsv."))))
 ```
 

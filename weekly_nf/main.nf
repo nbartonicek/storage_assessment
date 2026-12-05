@@ -251,6 +251,206 @@ process TRENDS {
     """
 }
 
+// ---------- After the scans: FASTQ, copies, estimator, removal packages ----------
+// (until 5 Dec 2026 run by hand after each run: scripts/fastq_v1, estimator_v2, remove_v1)
+
+// The run's FASTQ database: every FASTQ in every scan, with volume, owner, size, date and path, and
+// the summary tables of the FASTQ report (data/fastq/<RUN>/)
+process FASTQ_DB {
+    tag "${params.run}"
+
+    input:
+    val scanned
+
+    output:
+    val 'fastq_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/fastq_db.sh' '${params.run}' ${task.cpus}
+    """
+
+    stub:
+    """
+    echo "stub: would write data/fastq/${params.run}/fastq_files.tsv.gz"
+    """
+}
+
+// The archive-area FASTQ list of the run and its hashed lists (data/repository/*archive_<RUN>*), which
+// the pages compare FASTQs against (rules G4, A1), instead of the old 3 Nov /pipeline list
+process ARCHIVE_LIST {
+    tag "${params.run}"
+
+    input:
+    val fastq
+
+    output:
+    val 'archive_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/archive_list.sh' '${params.run}' '${projectDir}/builders'
+    """
+
+    stub:
+    """
+    echo "stub: would write data/repository/repo_fastqs_hashed_archive_${params.run}.tsv.gz"
+    """
+}
+
+// Estimator step 1: files of 1 GB or more across all volumes; same name and size = copies; the
+// /pipeline copy (else the oldest) stays, the others are extra (data/estimator/<RUN>/extra_copies.tsv.gz)
+process COPIES {
+    tag "${params.run}"
+
+    input:
+    val scanned
+
+    output:
+    val 'copies_done'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/copies.sh' '${params.run}' ${task.cpus}
+    """
+
+    stub:
+    """
+    echo "stub: would write data/estimator/${params.run}/extra_copies.tsv.gz"
+    """
+}
+
+// The scans of the run in batches, for the estimator and the removal packages (a few hundred tasks
+// rather than one per scan); a very large scan is a batch of its own, with more memory
+process SCAN_TASKS {
+    tag "${params.run}"
+
+    input:
+    val copies
+
+    output:
+    path 'batches.tsv'
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/scan_tasks.sh' '${params.run}' ${params.batch_scans} ${params.batch_files} ${params.solo_files}
+    """
+
+    stub:
+    """
+    printf '1\\t50\\t1000\\t0\\n51\\t51\\t9000000\\t1\\n' > batches.tsv
+    """
+}
+
+// Estimator step 2: one summary per scan (category, origin, age, copies, per owner), batch by batch.
+// A batch that fails is tried again with twice the memory (finished scans are kept); after that its
+// failed scans are left out of the page and the rest carry on.
+process CUBE {
+    tag "lines ${first}-${last}"
+    maxForks params.batch_forks
+    memory { "${(solo ? params.cube_solo_gb : params.cube_gb) * task.attempt} GB" }
+    queue { task.attempt > 1 ? 'rhel_long' : 'rhel_short' }
+    time { task.attempt > 1 ? '3d' : '8h' }
+    errorStrategy { task.attempt < 3 ? 'retry' : 'ignore' }
+    maxRetries 2
+
+    input:
+    tuple val(first), val(last), val(files), val(solo)
+
+    output:
+    val first
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/per_scan.sh' cube '${params.run}' ${first} ${last}
+    """
+
+    stub:
+    """
+    echo "stub: would summarise scans ${first}-${last} (${files} files) for the estimator"
+    """
+}
+
+// Estimator step 3: the removal estimator page (reports/<RUN>/estimator/storage_removal_estimator.html),
+// with each summary's Lab/Team from the lab step's folder view
+process ESTIMATOR {
+    tag "${params.run}"
+
+    input:
+    val cubes
+    val labs
+
+    output:
+    val 'estimator_done'
+
+    script:
+    """
+    Rscript '${projectDir}/bin/estimator_build.R' '${params.run}' '${params.storage}' '${projectDir}/assets/estimator_template.html'
+    """
+
+    stub:
+    """
+    echo "stub: would write reports/${params.run}/estimator/storage_removal_estimator.html"
+    """
+}
+
+// Removal packages, per scan: every removable file of 10 MB or more (extra copies from 1 GB, Nextflow
+// work, Cromwell, SAM, temporary alignments, QC BAM copies, Cell Ranger internals, caches). Batches
+// and retries as for the estimator.
+process REMOVE {
+    tag "lines ${first}-${last}"
+    maxForks params.batch_forks
+    memory { "${(solo ? params.remove_solo_gb : params.remove_gb) * task.attempt} GB" }
+    queue { task.attempt > 1 ? 'rhel_long' : 'rhel_short' }
+    time { task.attempt > 1 ? '3d' : '8h' }
+    errorStrategy { task.attempt < 3 ? 'retry' : 'ignore' }
+    maxRetries 2
+
+    input:
+    tuple val(first), val(last), val(files), val(solo)
+
+    output:
+    val first
+
+    script:
+    """
+    export STORAGE='${params.storage}'
+    bash '${projectDir}/bin/per_scan.sh' remove '${params.run}' ${first} ${last}
+    """
+
+    stub:
+    """
+    echo "stub: would list removable files of scans ${first}-${last} (${files} files)"
+    """
+}
+
+// The "please remove" package of every file owner (reports/<RUN>/remove_packages/<owner>/
+// files_to_remove.csv, README.txt) and remove_packages_by_owner.tsv; names from the AD snapshot
+process REMOVE_COMBINE {
+    tag "${params.run}"
+
+    input:
+    val removes
+
+    output:
+    val 'packages_done'
+
+    script:
+    """
+    PEOPLE='${params.people}' Rscript --vanilla '${projectDir}/bin/remove_combine.R' '${params.run}' '${params.storage}'
+    """
+
+    stub:
+    """
+    echo "stub: would write reports/${params.run}/remove_packages/"
+    """
+}
+
 // ---------- Owner and Lab/Team pages (the owner_pages_v2 builder) ----------
 
 // Every scan line of the run, split into one file per owner (same columns as a scan); a share mounted
@@ -437,6 +637,15 @@ workflow SCAN_STAGE {
     // lab step)
     owners_split = SPLIT_OWNERS(scanned)
     SPLIT_LABS(owners_split, labs)
+
+    // FASTQ database, then the archive-area list the pages compare FASTQs against
+    ARCHIVE_LIST(FASTQ_DB(scanned))
+
+    // Copies, then the per-scan estimator summaries and removal lists in batches; the estimator page
+    // (needs the lab step's folder view) and the removal packages once every batch has ended
+    batches = SCAN_TASKS(COPIES(scanned)).splitCsv(sep: '\t').map { r -> tuple(r[0] as int, r[1] as int, r[2] as long, r[3] == '1') }
+    ESTIMATOR(CUBE(batches).collect().ifEmpty([]).map { x -> x.size() }, labs)
+    REMOVE_COMBINE(REMOVE(batches).collect().ifEmpty([]).map { x -> x.size() })
 }
 
 // ---------- Stage 2: owner and Lab/Team pages, and their index ----------

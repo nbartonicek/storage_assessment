@@ -42,6 +42,9 @@ gzip -dc "$DB" | LC_ALL=C awk -F'\t' -v OFS='\t' -v areas="$AREAS" '
   END { for (i = 1; i <= n; i++) printf "  %-32s %10d FASTQ %9.1f TB\n", A[i], c[i] + 0, (b[i] + 0) / 1e12 > "/dev/stderr" }' \
   | gzip > "$LIST.tmp" && mv -f "$LIST.tmp" "$LIST" || { echo "ERROR: could not make $LIST" >&2; exit 1; }
 N=$(( $(gzip -dc "$LIST" | wc -l) - 1 ))
+# None in a test run (its targets hold no archive area): no list, so the pages use the 3 Nov list as
+# before; none in a real run is an error
+if [[ "$N" -eq 0 && "$RUN" == *_* ]]; then rm -f "$LIST"; echo "Test run $RUN: no FASTQ under an archive area, no archive list (the pages use the 3 Nov list)"; exit 0; fi
 [[ "$N" -gt 0 ]] || { echo "ERROR: no FASTQ under any archive area in $DB" >&2; exit 1; }
 echo "$N archive-area FASTQ in $LIST"
 

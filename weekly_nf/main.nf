@@ -283,6 +283,8 @@ process FASTQ_DB {
 // the pages compare FASTQs against (rules G4, A1), instead of the old 3 Nov /pipeline list
 process ARCHIVE_LIST {
     tag "${params.run}"
+    // A failure stops the run, but lets the tasks already running finish (a resume keeps them)
+    errorStrategy 'finish'
 
     input:
     val fastq

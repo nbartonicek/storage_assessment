@@ -846,11 +846,11 @@ workflow SCAN_STAGE {
     listed = LIST_TARGET(targets.filter { t -> t[4] != 'sudo_whole' })
     units = listed.units.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1], r[2], r[3], r[4], r[5]) }
     // Known slow folders in their own lane, the rest in the ordinary one: those named in
-    // params.long_folders, and those that failed or took params.auto_long_hours or more in the last run
+    // params.long_folders or inside one (a folder scanned as a target of its own, folder by folder), and those that failed or took params.auto_long_hours or more in the last run
     slow_folders = params.long_folders.tokenize(',')*.trim()
     slow_units = slowLastRun()
     lanes = units.branch { u ->
-        slow: u[4] in slow_folders || "${u[0]}/${u[1]}/${u[2]}".toString() in slow_units
+        slow: slow_folders.any { f -> u[4] == f || u[4].startsWith(f + '/') } || "${u[0]}/${u[1]}/${u[2]}".toString() in slow_units
         usual: true
     }
     unit_done = SCAN_UNIT(lanes.usual).mix(SCAN_LONG(lanes.slow))

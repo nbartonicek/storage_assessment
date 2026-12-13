@@ -38,6 +38,12 @@ vol <- bt[, .(run, run_date, target, tier = tier_of(target), files, TiB, on_disk
               jobs, jobs_done, jobs_not_done, noted_not_scanned)]
 # A volume whose scans found no files (e.g. /media) has no size columns in by_target.tsv: it holds 0
 for (k in c("files", "TiB", "on_disk_TiB", "only_on_tape_TiB")) set(vol, which(is.na(vol[[k]])), k, 0)
+# A target labelled <volume>__<part> is a big folder of that volume scanned as a target of its own
+# (pathology__samples = /pathology/NGS/Samples): it counts to its volume, so the volume keeps one row
+# across runs and shows no false drop the week it was split off
+nums <- c("files", "TiB", "on_disk_TiB", "only_on_tape_TiB", "jobs", "jobs_done", "jobs_not_done", "noted_not_scanned")
+vol[, target := sub("__.*$", "", target)]
+vol <- vol[, lapply(.SD, function(x) sum(as.numeric(x), na.rm = TRUE)), by = .(run, run_date, target, tier), .SDcols = nums]
 setorder(vol, tier, -TiB)
 fwrite(vol, file.path(out, "tally_volume.tsv"), sep = "\t")
 

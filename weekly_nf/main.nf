@@ -791,40 +791,41 @@ workflow {
     }
 }
 
+// A trace's realtime as Nextflow writes it, e.g. "1d 5h 59m 52s" or "850ms", in hours
+def realtimeHours(t) {
+    def unit = [ms: 1 / 3600000.0, d: 24.0, h: 1.0, m: 1 / 60.0, s: 1 / 3600.0]
+    return t.trim().split(/\s+/).collect { p ->
+        def m = p =~ /^([\d.]+)(ms|d|h|m|s)$/
+        m ? (m[0][1] as double) * unit[m[0][2]] : 0.0
+    }.sum()
+}
+
 // The folder scans (label/group/unit, as in their tag) that failed or took params.auto_long_hours or
 // more in the last weekly run: the newest run named YYMMDD before this one with a trace_scan.tsv.
 // Read from Nextflow's own trace, so nothing is scanned or opened to find them. A folder that failed
 // for another reason goes to rhel_long too, which costs nothing but a longer queue.
 def slowLastRun() {
     def hours = params.auto_long_hours as double
-    if (hours <= 0) return [] as Set
-    def logs = file("${params.storage}/data/nf_work/logs")
-    def runs = logs.exists() ? logs.list().findAll { it ==~ /\d{6}/ && it < params.run.take(6) && file("${logs}/${it}/trace_scan.tsv").exists() }.sort() : []
-    if (!runs) { log.info "Slow folders from the last run: none (no earlier run with a trace)"; return [] as Set }
-    def trace = file("${logs}/${runs[-1]}/trace_scan.tsv")
-    // realtime as Nextflow writes it, e.g. "1d 5h 59m 52s" or "850ms", in hours
-    def toHours = { String t ->
-        def h = 0d
-        t.trim().split(/\s+/).each { p ->
-            def m = p =~ /^([\d.]+)(ms|d|h|m|s)$/
-            if (m) {
-                def v = m[0][1] as double
-                h += [ms: v / 3600000, d: v * 24, h: v, m: v / 60, s: v / 3600][m[0][2]]
-            }
-        }
-        h
+    if (hours <= 0) {
+        return [] as Set
     }
+    def logs = file("${params.storage}/data/nf_work/logs")
+    def runs = logs.exists() ? logs.list().findAll { d -> d ==~ /\d{6}/ && d < params.run.take(6) && file("${logs}/${d}/trace_scan.tsv").exists() }.sort() : []
+    if (!runs) {
+        log.info "Slow folders from the last run: none (no earlier run with a trace)"
+        return [] as Set
+    }
+    def trace = file("${logs}/${runs[-1]}/trace_scan.tsv")
     def rows = trace.readLines()
     def head = rows[0].split('\t') as List
-    def iName = head.indexOf('name'), iStatus = head.indexOf('status'), iReal = head.indexOf('realtime')
-    def slow = [] as Set
-    rows.drop(1).each { line ->
-        def r = line.split('\t', -1)
-        def m = r[iName] =~ /SCAN_(UNIT|LONG) \((.+)\)$/
-        if (m && (r[iStatus] == 'FAILED' || (r[iReal] != '-' && toHours(r[iReal]) >= hours))) slow << m[0][2]
-    }
+    def iName = head.indexOf('name')
+    def iStatus = head.indexOf('status')
+    def iReal = head.indexOf('realtime')
+    def slow = rows.drop(1).collect { line -> line.split('\t', -1) }.findAll { r ->
+        (r[iName] ==~ /.*SCAN_(UNIT|LONG) \(.+\)$/) && (r[iStatus] == 'FAILED' || (r[iReal] != '-' && realtimeHours(r[iReal]) >= hours))
+    }.collect { r -> r[iName].replaceAll(/^.*SCAN_(UNIT|LONG) \((.+)\)$/, '$2') } as Set
     log.info "Slow folders from run ${runs[-1]} (failed or ${hours} h or more), straight to rhel_long: ${slow ? slow.sort().join(', ') : 'none'}"
-    slow
+    return slow
 }
 
 // ---------- Stage 1: scans, tables, Labs/Teams, tally, trend report, splits ----------

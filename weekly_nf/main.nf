@@ -848,13 +848,14 @@ workflow SCAN_STAGE {
     units = listed.units.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1], r[2], r[3], r[4], r[5]) }
     // Known slow folders in their own lane, the rest in the ordinary one: those named in
     // params.long_folders or inside one (a folder scanned as a target of its own, folder by folder), and those that failed or took params.auto_long_hours or more in the last run
+    // (the last run's slow folders are worked out once, as a value channel, and added to each unit)
     slow_folders = params.long_folders.tokenize(',')*.trim()
-    slow_units = slowLastRun()
-    lanes = units.branch { u ->
-        slow: slow_folders.any { f -> u[4] == f || u[4].startsWith(f + '/') } || "${u[0]}/${u[1]}/${u[2]}".toString() in slow_units
+    slow_units = channel.value([slowLastRun()])   // in a list, so combine adds the set as one item
+    lanes = units.combine(slow_units).branch { u ->
+        slow: slow_folders.any { f -> u[4] == f || u[4].startsWith(f + '/') } || "${u[0]}/${u[1]}/${u[2]}".toString() in u[6]
         usual: true
     }
-    unit_done = SCAN_UNIT(lanes.usual).mix(SCAN_LONG(lanes.slow))
+    unit_done = SCAN_UNIT(lanes.usual.map { u -> u.take(6) }).mix(SCAN_LONG(lanes.slow.map { u -> u.take(6) }))
     other_done = SCAN_OTHER(listed.other)
     whole_done = SCAN_WHOLE(targets.filter { t -> t[4] == 'sudo_whole' }.map { t -> tuple(t[0], t[1]) })
 

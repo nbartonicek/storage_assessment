@@ -79,7 +79,8 @@ process SCAN_UNIT {
     """
 }
 
-// The same scan for the folders known to take more than 8 h (params.long_folders): straight to the
+// The same scan for the folders known to take more than 8 h (params.long_folders, and those that failed
+// or took params.auto_long_hours or more in the last run): straight to the
 // long partition (in run 261129 a first try of /pipeline/Archives ran 8 h on rhel_short for nothing),
 // at most params.long_throttle at once, in a lane of their own so the other folders keep their slots
 process SCAN_LONG {
@@ -790,6 +791,42 @@ workflow {
     }
 }
 
+// The folder scans (label/group/unit, as in their tag) that failed or took params.auto_long_hours or
+// more in the last weekly run: the newest run named YYMMDD before this one with a trace_scan.tsv.
+// Read from Nextflow's own trace, so nothing is scanned or opened to find them. A folder that failed
+// for another reason goes to rhel_long too, which costs nothing but a longer queue.
+def slowLastRun() {
+    def hours = params.auto_long_hours as double
+    if (hours <= 0) return [] as Set
+    def logs = file("${params.storage}/data/nf_work/logs")
+    def runs = logs.exists() ? logs.list().findAll { it ==~ /\d{6}/ && it < params.run.take(6) && file("${logs}/${it}/trace_scan.tsv").exists() }.sort() : []
+    if (!runs) { log.info "Slow folders from the last run: none (no earlier run with a trace)"; return [] as Set }
+    def trace = file("${logs}/${runs[-1]}/trace_scan.tsv")
+    // realtime as Nextflow writes it, e.g. "1d 5h 59m 52s" or "850ms", in hours
+    def toHours = { String t ->
+        def h = 0d
+        t.trim().split(/\s+/).each { p ->
+            def m = p =~ /^([\d.]+)(ms|d|h|m|s)$/
+            if (m) {
+                def v = m[0][1] as double
+                h += [ms: v / 3600000, d: v * 24, h: v, m: v / 60, s: v / 3600][m[0][2]]
+            }
+        }
+        h
+    }
+    def rows = trace.readLines()
+    def head = rows[0].split('\t') as List
+    def iName = head.indexOf('name'), iStatus = head.indexOf('status'), iReal = head.indexOf('realtime')
+    def slow = [] as Set
+    rows.drop(1).each { line ->
+        def r = line.split('\t', -1)
+        def m = r[iName] =~ /SCAN_(UNIT|LONG) \((.+)\)$/
+        if (m && (r[iStatus] == 'FAILED' || (r[iReal] != '-' && toHours(r[iReal]) >= hours))) slow << m[0][2]
+    }
+    log.info "Slow folders from run ${runs[-1]} (failed or ${hours} h or more), straight to rhel_long: ${slow ? slow.sort().join(', ') : 'none'}"
+    slow
+}
+
 // ---------- Stage 1: scans, tables, Labs/Teams, tally, trend report, splits ----------
 
 workflow SCAN_STAGE {
@@ -808,10 +845,12 @@ workflow SCAN_STAGE {
     // Targets you can list are scanned folder by folder; locked ones in one sudo ls pass
     listed = LIST_TARGET(targets.filter { t -> t[4] != 'sudo_whole' })
     units = listed.units.splitCsv(sep: '\t').map { r -> tuple(r[0], r[1], r[2], r[3], r[4], r[5]) }
-    // Known slow folders (params.long_folders) in their own lane, the rest in the ordinary one
+    // Known slow folders in their own lane, the rest in the ordinary one: those named in
+    // params.long_folders, and those that failed or took params.auto_long_hours or more in the last run
     slow_folders = params.long_folders.tokenize(',')*.trim()
+    slow_units = slowLastRun()
     lanes = units.branch { u ->
-        slow: u[4] in slow_folders
+        slow: u[4] in slow_folders || "${u[0]}/${u[1]}/${u[2]}".toString() in slow_units
         usual: true
     }
     unit_done = SCAN_UNIT(lanes.usual).mix(SCAN_LONG(lanes.slow))
